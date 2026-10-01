@@ -1,0 +1,24 @@
+# Cấu hình môi trường Containerized (chạy trong Docker Network của lms-infrastructure)
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres_shared:5432/notification_db
+    username: ${NOTIF_DB_USERNAME:notif_user}
+    password: ${NOTIF_DB_PASSWORD:notif_secure_pass_2026}
+  data:
+    redis:
+      host: redis
+      port: 6379
+      password: ${REDIS_PASSWORD:redis_secure_pass_2026}
+  rabbitmq:
+    host: rabbitmq
+    port: 5672
+    virtual-host: /lms
+    username: ${RABBITMQ_USERNAME:lms_rabbit_admin}
+    password: ${RABBITMQ_PASSWORD:lms_rabbit_secure_pass_2026}
+  mail:
+    host: mailpit
+    port: 1025
+
+logging:
+  level:
+    com.lms.notification: INFO

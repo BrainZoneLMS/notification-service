@@ -1,0 +1,141 @@
+server:
+  port: ${SERVER_PORT:8086}
+  shutdown: graceful
+
+spring:
+  application:
+    name: notification-service
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  threads:
+    virtual:
+      enabled: true
+
+  # ----------------------------------------------------------------------------
+  # CSDL PostgreSQL (notification_db) - Database-per-service (ADR-008)
+  # ----------------------------------------------------------------------------
+  datasource:
+    url: ${NOTIF_DB_URL:jdbc:postgresql://${NOTIF_DB_HOST:localhost}:${NOTIF_DB_PORT:5432}/${NOTIF_DB_NAME:notification_db}}
+    username: ${NOTIF_DB_USERNAME:notif_user}
+    password: ${NOTIF_DB_PASSWORD:notif_secure_pass_2026}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: NotificationHikariPool
+      maximum-pool-size: 15
+      minimum-idle: 5
+      idle-timeout: 300000
+      connection-timeout: 20000
+      max-lifetime: 1200000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          batch_size: 25
+          order_inserts: true
+          order_updates: true
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+    placeholder-replacement: false
+
+  # ----------------------------------------------------------------------------
+  # Redis 7 Distributed Caching (ADR-006)
+  # ----------------------------------------------------------------------------
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:redis_secure_pass_2026}
+      timeout: 2000ms
+
+  # ----------------------------------------------------------------------------
+  # RabbitMQ Message Broker (ADR-001)
+  # ----------------------------------------------------------------------------
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    virtual-host: ${RABBITMQ_VHOST:/lms}
+    username: ${RABBITMQ_USERNAME:lms_rabbit_admin}
+    password: ${RABBITMQ_PASSWORD:lms_rabbit_secure_pass_2026}
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 20
+        retry:
+          enabled: true
+          initial-interval: 1000ms
+          multiplier: 2.0
+          max-attempts: 3
+
+  # ----------------------------------------------------------------------------
+  # JavaMailSender (SMTP TLS/SSL)
+  # ----------------------------------------------------------------------------
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${MAIL_SMTP_STARTTLS:false}
+        transport:
+          protocol: smtp
+
+  # ----------------------------------------------------------------------------
+  # Thymeleaf Template Engine
+  # ----------------------------------------------------------------------------
+  thymeleaf:
+    prefix: classpath:/templates/
+    suffix: .html
+    mode: HTML
+    encoding: UTF-8
+    cache: false
+
+# ------------------------------------------------------------------------------
+# Quản lý Giám sát Hệ thống (Actuator & Metrics)
+# ------------------------------------------------------------------------------
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+
+# ------------------------------------------------------------------------------
+# OpenAPI / Swagger
+# ------------------------------------------------------------------------------
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+
+# ------------------------------------------------------------------------------
+# Cấu hình Nghiệp vụ Dịch vụ Thông báo
+# ------------------------------------------------------------------------------
+lms:
+  notification:
+    mail:
+      from-address: ${MAIL_FROM_ADDRESS:noreply@lms.com}
+      from-name: ${MAIL_FROM_NAME:LMS Platform}
+      max-retry-attempts: 3
+    rabbitmq:
+      exchange: ${RABBITMQ_EXCHANGE:lms.events}
+      queue: ${RABBITMQ_QUEUE:notification.events.queue}
+      dlx: ${RABBITMQ_DLX:lms.events.dlx}
+      dlq: ${RABBITMQ_DLQ:lms.events.dlq}
+    cache:
+      unread-count-ttl-seconds: 3600

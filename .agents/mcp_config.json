@@ -1,0 +1,32 @@
+{
+    "mcpServers": {
+        "drawio-app": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@drawio/mcp"
+            ]
+        },
+        "jira": {
+            "command": "node",
+            "args": [
+                ".agents/run-jira-mcp.cjs"
+            ],
+            "env": {
+                "JIRA_BASE_URL": "https://kaakaa30051.atlassian.net",
+                "JIRA_EMAIL": "kaakaa30051@gmail.com",
+                "JIRA_PAT": "ATATT3xFfGF0AUOKGOkOjcnBvVJE76-v17Px9lRWw0eHjWF47i1hMA7Rt0x9ECQYbKqTD8_ySxF4CPPk1w-Fj17rFcrbZ7i9Na1Acrlgm4iNmLHenrpET9J-LSc1pDR6uUZ7yT8oo7ECXrI9YB7D6fhOHSX4si6MGb5VKEycXVNlrSbRsML7mmg=A5E4EA0C"
+            }
+        },
+        "stitch": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@google/stitch-mcp"
+            ],
+            "env": {
+                "STITCH_API_KEY": "AQ.Ab8RN6Lxky-a0CAr3cwXZh7IYeFklT0wKVRzAVZ4hZloLadmGg"
+            }
+        }
+    }
+}

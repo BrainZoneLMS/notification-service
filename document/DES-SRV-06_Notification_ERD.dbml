@@ -1,0 +1,69 @@
+Project notification_db {
+  database_type: 'PostgreSQL'
+  Note: 'DES-SRV-06 Notification Service. Database-per-service and event-driven leaf consumer. Primary keys follow <tablename_id> naming convention. template_code, event_id, user_id and recipient_user_id are logical references only; notifications.data carries event provenance.'
+}
+
+Table notifications {
+  notification_id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null, note: 'Logical reference to auth_db.users.user_id; no physical cross-service FK.']
+  type varchar(50) [not null, note: 'SYSTEM, COURSE, ENROLLMENT, ASSESSMENT, COMMUNITY']
+  title varchar(255) [not null]
+  message text [not null]
+  data jsonb
+  is_read boolean [not null, default: false]
+  read_at timestamptz
+  is_deleted boolean [not null, default: false]
+  deleted_at timestamptz
+  created_at timestamptz [not null, default: `current_timestamp`]
+  updated_at timestamptz [not null, default: `current_timestamp`]
+
+  Indexes {
+    (user_id, is_read) [name: 'idx_notifications_user_unread']
+    (user_id, created_at) [name: 'idx_notifications_user_created']
+    created_at
+  }
+}
+
+Table email_logs {
+  email_log_id uuid [pk, default: `gen_random_uuid()`]
+  recipient_email varchar(255) [not null]
+  recipient_user_id uuid [note: 'Logical reference to auth_db.users.user_id; no physical cross-service FK.']
+  template_code varchar(100) [not null, note: 'Logical reference to notification_templates.code.']
+  subject varchar(255) [not null]
+  body_html text [not null]
+  status varchar(20) [not null, default: 'PENDING', note: 'PENDING, SENT, FAILED']
+  retry_count int [not null, default: 0]
+  error_message text
+  event_id uuid [note: 'Logical reference to consumed_events.consumed_event_id.']
+  sent_at timestamptz
+  created_at timestamptz [not null, default: `current_timestamp`]
+
+  Indexes {
+    (status, retry_count) [name: 'idx_email_logs_status_retry']
+    (recipient_email, created_at) [name: 'idx_email_logs_recipient_created']
+    event_id [name: 'idx_email_logs_event_id']
+  }
+}
+
+Table notification_templates {
+  notification_template_id uuid [pk, default: `gen_random_uuid()`]
+  code varchar(100) [not null, unique]
+  name varchar(255) [not null]
+  channel varchar(20) [not null, note: 'IN_APP or EMAIL']
+  subject_template varchar(255)
+  body_template text [not null]
+  description text
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `current_timestamp`]
+  updated_at timestamptz [not null, default: `current_timestamp`]
+}
+
+Table consumed_events {
+  consumed_event_id uuid [pk]
+  event_type varchar(100) [not null]
+  producer varchar(50) [not null]
+  correlation_id varchar(100)
+  consumed_at timestamptz [not null, default: `current_timestamp`]
+
+  Note: 'Idempotency registry for RabbitMQ domain events.'
+}
