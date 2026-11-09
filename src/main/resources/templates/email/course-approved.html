@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Khóa học được phê duyệt</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        .header { background: #16a34a; color: #ffffff; padding: 24px; text-align: center; }
+        .content { padding: 32px 24px; line-height: 1.6; }
+        .footer { background: #f1f5f9; padding: 16px; text-align: center; font-size: 13px; color: #64748b; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h2>KHÓA HỌC ĐÃ ĐƯỢC PHÊ DUYỆT!</h2>
+    </div>
+    <div class="content">
+        <p>Xin chào Giảng viên <strong th:text="${instructorName != null ? instructorName : 'Thầy/Cô'}">Thầy/Cô</strong>,</p>
+        <p>Ban quản trị xin chúc mừng: Khóa học <strong th:text="${courseTitle}">Tên khóa học</strong> đã vượt qua khâu kiểm duyệt chất lượng nội dung và được xuất bản chính thức trên nền tảng LMS.</p>
+        <p>Học viên trên toàn hệ thống hiện đã có thể tìm kiếm, tham khảo đề cương và bắt đầu ghi danh vào khóa học của bạn.</p>
+    </div>
+    <div class="footer">
+        <p>&copy; 2026 LMS Platform. All rights reserved.</p>
+    </div>
+</div>
+</body>
+</html>
