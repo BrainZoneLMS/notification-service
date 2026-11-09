@@ -1,0 +1,110 @@
+package com.lms.notification.messaging;
+
+import com.lms.common.event.DomainEventEnvelope;
+import com.lms.notification.model.entity.EmailLog;
+import com.lms.notification.repository.EmailLogRepository;
+import com.lms.notification.service.EmailDispatchService;
+import com.lms.notification.service.TemplateRenderService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * Unit Test cho AuthEventListener - Kiểm tra trích xuất OTP từ auth-service.
+ */
+@ExtendWith(MockitoExtension.class)
+class AuthEventListenerTest {
+
+    @Mock
+    private IdempotencyHandler idempotencyHandler;
+
+    @Mock
+    private TemplateRenderService templateRenderService;
+
+    @Mock
+    private EmailDispatchService emailDispatchService;
+
+    @Mock
+    private EmailLogRepository emailLogRepository;
+
+    @InjectMocks
+    private AuthEventListener authEventListener;
+
+    private UUID eventId;
+    private UUID userId;
+
+    @BeforeEach
+    void setUp() {
+        eventId = UUID.randomUUID();
+        userId = UUID.randomUUID();
+    }
+
+    @Test
+    @DisplayName("Trích xuất thành công mã 'otp' từ payload của auth-service trong sự kiện PASSWORD_RESET_REQUESTED")
+    void handlePasswordResetRequested_WithOtpKeyFromAuthService() {
+        String testOtp = "729401";
+        String testEmail = "student.test@lms.com";
+
+        // Payload khớp 1-1 với outboxEventPublisher.enqueue từ auth-service
+        Map<String, Object> payload = Map.of(
+                "userId", userId.toString(),
+                "email", testEmail,
+                "otp", testOtp
+        );
+
+        DomainEventEnvelope<Map<String, Object>> envelope = new DomainEventEnvelope<>(
+                eventId,
+                "PASSWORD_RESET_REQUESTED",
+                Instant.now(),
+                "auth-service",
+                "1.0",
+                "corr-123",
+                userId.toString(),
+                payload
+        );
+
+        when(idempotencyHandler.isAlreadyConsumed(eventId)).thenReturn(false);
+        when(templateRenderService.renderSubject(eq("PASSWORD_RESET_EMAIL"), anyMap()))
+                .thenReturn("Mã OTP đặt lại mật khẩu");
+        when(templateRenderService.renderBody(eq("PASSWORD_RESET_EMAIL"), anyMap()))
+                .thenReturn("<p>OTP: " + testOtp + "</p>");
+
+        EmailLog savedLog = EmailLog.builder()
+                .emailLogId(UUID.randomUUID())
+                .recipientEmail(testEmail)
+                .build();
+        when(emailLogRepository.save(any(EmailLog.class))).thenReturn(savedLog);
+
+        // Kích hoạt xử lý
+        authEventListener.process(envelope);
+
+        // Kiểm tra biến truyền vào templateRenderService
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> varCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(templateRenderService).renderBody(eq("PASSWORD_RESET_EMAIL"), varCaptor.capture());
+
+        Map<String, Object> capturedVars = varCaptor.getValue();
+        assertThat(capturedVars.get("otp")).isEqualTo(testOtp);
+        assertThat(capturedVars.get("otpCode")).isEqualTo(testOtp);
+        assertThat(capturedVars.get("resetToken")).isEqualTo(testOtp);
+        assertThat(capturedVars.get("fullName")).isEqualTo("Người dùng");
+
+        // Kiểm tra lưu EmailLog và dispatch email
+        verify(emailLogRepository).save(any(EmailLog.class));
+        verify(emailDispatchService).dispatchAfterCommit(eq(savedLog.getEmailLogId()), eq(testEmail), anyString(), anyString());
+        verify(idempotencyHandler).markAsConsumed(eq(eventId), eq("PASSWORD_RESET_REQUESTED"), eq("auth-service"), eq("corr-123"));
+    }
+}
