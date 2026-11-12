@@ -55,7 +55,7 @@ class InternalEmailControllerTest {
                 .email("student@example.com")
                 .fullName("Nguyen Van A")
                 .otpCode("123456")
-                .expirationMinutes(15)
+                .expirationMinutes(5)
                 .purpose("PASSWORD_RESET")
                 .build();
 

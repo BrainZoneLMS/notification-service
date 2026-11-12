@@ -50,6 +50,11 @@ public class EmailLog {
     @Builder.Default
     private int retryCount = 0;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    @Builder.Default
+    private int version = 0;
+
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 

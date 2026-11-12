@@ -42,7 +42,7 @@ public class AuthEventListener {
             return;
         }
 
-        Map<String, Object> payload = envelope.payload() != null ? envelope.payload() : Map.of();
+        Map<String, Object> payload = envelope.payload() != null ? new HashMap<>(envelope.payload()) : new HashMap<>();
         log.info("[AuthEventListener] Xử lý sự kiện [{}] (ID: {})", eventType, eventId);
 
         switch (eventType) {
@@ -137,7 +137,7 @@ public class AuthEventListener {
                 .build();
         emailLog = emailLogRepository.save(emailLog);
 
-        log.info("[AuthEventListener] Đã trích xuất OTP [{}] cho email [{}] - EmailLogId: {}", otp, email, emailLog.getEmailLogId());
+        log.info("[AuthEventListener] Đã tạo EmailLog [{}] cho yêu cầu đặt lại mật khẩu tới email [{}]", emailLog.getEmailLogId(), email);
         emailDispatchService.dispatchAfterCommit(emailLog.getEmailLogId(), email, subject, bodyHtml);
     }
 }

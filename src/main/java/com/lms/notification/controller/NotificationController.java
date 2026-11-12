@@ -35,8 +35,8 @@ public class NotificationController {
     private final NotificationService notificationService;
 
     @GetMapping
-    @Operation(summary = "Lấy danh sách thông báo cá nhân",
-               description = "Lấy danh sách thông báo phân trang, hỗ trợ lọc theo isRead và danh mục type")
+    @Operation(summary = "Lấy danh sách thông báo cá nhân (Lazy loading / Infinite scroll)",
+               description = "Lấy danh sách thông báo phân trang theo cơ chế cuộn lười (lazy loading), hỗ trợ lọc theo isRead và danh mục type")
     public ResponseEntity<ApiResponse<PageResponse<NotificationResponse>>> getNotifications(
             @Parameter(description = "Header X-User-Id do API Gateway chuyển tiếp")
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
@@ -94,19 +94,6 @@ public class NotificationController {
     ) {
         UUID currentUserId = resolveUserId(headerUserId);
         MarkAllReadResponse response = notificationService.markAllAsRead(currentUserId);
-        return ResponseEntity.ok(ApiResponse.ok(response));
-    }
-
-    @DeleteMapping("/{id}")
-    @Operation(summary = "Xóa mềm thông báo khỏi hộp thư",
-               description = "Ẩn thông báo khỏi hộp thư cá nhân theo kịch bản UC-COM-06 (BR-NOTIF-06)")
-    public ResponseEntity<ApiResponse<NotificationResponse>> deleteNotification(
-            @PathVariable UUID id,
-            @Parameter(description = "Header X-User-Id do API Gateway chuyển tiếp")
-            @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId
-    ) {
-        UUID currentUserId = resolveUserId(headerUserId);
-        NotificationResponse response = notificationService.deleteNotification(id, currentUserId);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 

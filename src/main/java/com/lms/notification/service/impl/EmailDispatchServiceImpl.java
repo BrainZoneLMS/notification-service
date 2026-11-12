@@ -14,6 +14,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -25,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Hiện thực Service phân phối email giao dịch bất đồng bộ qua giao thức SMTP.
@@ -48,20 +53,17 @@ public class EmailDispatchServiceImpl implements EmailDispatchService {
     private String fromName;
 
     @Value("${lms.notification.mail.max-retry-attempts:3}")
-    private int maxRetryAttempts;
+    private int maxRetryAttempts = 3;
+
+    @Value("${lms.notification.mail.retry-batch-size:50}")
+    private int retryBatchSize = 50;
+
+    @Value("${lms.notification.mail.retry-max-jitter-ms:1500}")
+    private int retryMaxJitterMs = 0;
 
     @Override
     public void dispatchAfterCommit(UUID emailLogId, String recipientEmail, String subject, String bodyHtml) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    sendEmailAsync(emailLogId, recipientEmail, subject, bodyHtml);
-                }
-            });
-        } else {
-            sendEmailAsync(emailLogId, recipientEmail, subject, bodyHtml);
-        }
+        runAfterCommit(() -> sendEmailAsync(emailLogId, recipientEmail, subject, bodyHtml));
     }
 
     @Override
@@ -74,20 +76,8 @@ public class EmailDispatchServiceImpl implements EmailDispatchService {
                 recipientEmail, subject, emailLogId);
 
         Optional<EmailLog> logOpt = emailLogRepository.findById(emailLogId);
-        int attempts = 0;
-        while (logOpt.isEmpty() && attempts < 10) {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            attempts++;
-            logOpt = emailLogRepository.findById(emailLogId);
-        }
-
         if (logOpt.isEmpty()) {
-            log.warn("Không tìm thấy bản ghi email_logs với ID: {} sau {} lần thử", emailLogId, attempts);
+            log.warn("Không tìm thấy bản ghi email_logs với ID: {}. Bỏ qua.", emailLogId);
             return;
         }
 
@@ -112,11 +102,10 @@ public class EmailDispatchServiceImpl implements EmailDispatchService {
 
             sender.send(message);
 
-            // Cập nhật trạng thái thành công
             emailLog.setStatus(EmailStatus.SENT);
             emailLog.setSentAt(Instant.now());
             emailLog.setErrorMessage(null);
-            emailLogRepository.save(emailLog);
+            saveEmailLogSafely(emailLog);
 
             log.info("Gửi email thành công tới [{}] (EmailLogId: {})", recipientEmail, emailLogId);
         } catch (Exception ex) {
@@ -165,22 +154,69 @@ public class EmailDispatchServiceImpl implements EmailDispatchService {
     }
 
     @Override
+    @Transactional
     public void retryFailedEmails() {
+        Pageable pageable = PageRequest.of(0, retryBatchSize, Sort.by(Sort.Direction.ASC, "createdAt"));
         List<EmailLog> failedLogs = emailLogRepository.findByStatusAndRetryCountLessThan(
-                EmailStatus.FAILED, maxRetryAttempts);
+                EmailStatus.FAILED, maxRetryAttempts, pageable);
 
         if (failedLogs.isEmpty()) {
             return;
         }
 
-        log.info("Tìm thấy {} email FAILED cần thử gửi lại.", failedLogs.size());
+        log.info("Tìm thấy {} email FAILED (batch={}) cần thử gửi lại.", failedLogs.size(), retryBatchSize);
         for (EmailLog failedLog : failedLogs) {
-            sendEmailAsync(
-                    failedLog.getEmailLogId(),
-                    failedLog.getRecipientEmail(),
-                    failedLog.getSubject(),
-                    failedLog.getBodyHtml()
-            );
+            int claimed = emailLogRepository.claimFailedEmailForRetry(failedLog.getEmailLogId(), maxRetryAttempts);
+            if (claimed == 0) {
+                log.debug("Bỏ qua EmailLogId [{}] vì đã được worker khác nhận xử lý.", failedLog.getEmailLogId());
+                continue;
+            }
+            runAfterCommit(() -> mailTaskExecutor.execute(() -> {
+                if (!applyRetryJitter()) {
+                    return;
+                }
+                executeEmailDelivery(
+                        failedLog.getEmailLogId(),
+                        failedLog.getRecipientEmail(),
+                        failedLog.getSubject(),
+                        failedLog.getBodyHtml()
+                );
+            }));
+        }
+    }
+
+    private void runAfterCommit(Runnable task) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
+    }
+
+    private boolean applyRetryJitter() {
+        if (retryMaxJitterMs <= 0) {
+            return true;
+        }
+        try {
+            int delayMs = ThreadLocalRandom.current().nextInt(retryMaxJitterMs + 1);
+            Thread.sleep(delayMs);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private void saveEmailLogSafely(EmailLog emailLog) {
+        try {
+            emailLogRepository.save(emailLog);
+        } catch (OptimisticLockingFailureException ex) {
+            log.warn("Xung đột cập nhật đồng thời EmailLogId [{}]: {}", emailLog.getEmailLogId(), ex.getMessage());
         }
     }
 
@@ -188,6 +224,6 @@ public class EmailDispatchServiceImpl implements EmailDispatchService {
         emailLog.setStatus(status);
         emailLog.setRetryCount(emailLog.getRetryCount() + 1);
         emailLog.setErrorMessage(errorMessage);
-        emailLogRepository.save(emailLog);
+        saveEmailLogSafely(emailLog);
     }
 }

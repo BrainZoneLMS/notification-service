@@ -8,6 +8,7 @@ import com.lms.notification.model.dto.response.NotificationResponse;
 import com.lms.notification.model.dto.response.UnreadCountResponse;
 import com.lms.notification.model.entity.Notification;
 import com.lms.notification.model.enums.NotificationType;
+import com.lms.notification.model.exception.InvalidSortFieldException;
 import com.lms.notification.model.exception.NotificationAccessDeniedException;
 import com.lms.notification.model.exception.NotificationNotFoundException;
 import com.lms.notification.repository.NotificationRepository;
@@ -16,12 +17,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -175,21 +178,6 @@ class NotificationServiceImplTest {
     }
 
     @Test
-    @DisplayName("Xóa mềm thông báo thành công (BR-NOTIF-06)")
-    void deleteNotification_Success() {
-        when(notificationRepository.findById(notificationId)).thenReturn(Optional.of(sampleNotification));
-        when(notificationRepository.save(any(Notification.class))).thenReturn(sampleNotification);
-        when(notificationMapper.toResponse(any(Notification.class))).thenReturn(sampleResponse);
-
-        NotificationResponse result = notificationService.deleteNotification(notificationId, userId);
-
-        assertThat(result).isNotNull();
-        assertThat(sampleNotification.isDeleted()).isTrue();
-        assertThat(sampleNotification.getDeletedAt()).isNotNull();
-        verify(redisTemplate).delete("notification:unread:" + userId);
-    }
-
-    @Test
     @DisplayName("Lấy unread count khi Cache Hit từ Redis")
     void getUnreadCount_CacheHit() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -213,5 +201,41 @@ class NotificationServiceImplTest {
         assertThat(response.getUnreadCount()).isEqualTo(7L);
         verify(notificationRepository).countByUserIdAndIsReadFalse(userId);
         verify(valueOperations).set(eq("notification:unread:" + userId), eq("7"), any());
+    }
+
+    @Test
+    @DisplayName("Truyền trường sort không hợp lệ ném InvalidSortFieldException (HTTP 400)")
+    void getNotifications_InvalidSortField_ThrowsException() {
+        NotificationFilterRequest request = NotificationFilterRequest.builder()
+                .page(0)
+                .size(10)
+                .sort("invalidField,asc")
+                .build();
+
+        assertThatThrownBy(() -> notificationService.getNotifications(userId, request))
+                .isInstanceOf(InvalidSortFieldException.class);
+        verifyNoInteractions(notificationRepository);
+    }
+
+    @Test
+    @DisplayName("Truyền trường sort nằm trong allowlist áp dụng đúng Sort vào Pageable")
+    void getNotifications_ValidSortField_Success() {
+        NotificationFilterRequest request = NotificationFilterRequest.builder()
+                .page(0)
+                .size(10)
+                .sort("updatedAt,asc")
+                .build();
+
+        Page<Notification> page = new PageImpl<>(List.of(sampleNotification));
+        when(notificationRepository.findByUserId(eq(userId), any(Pageable.class))).thenReturn(page);
+        when(notificationMapper.toResponseList(anyList())).thenReturn(List.of(sampleResponse));
+
+        notificationService.getNotifications(userId, request);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(notificationRepository).findByUserId(eq(userId), pageableCaptor.capture());
+        Sort.Order order = pageableCaptor.getValue().getSort().getOrderFor("updatedAt");
+        assertThat(order).isNotNull();
+        assertThat(order.getDirection()).isEqualTo(Sort.Direction.ASC);
     }
 }

@@ -66,7 +66,8 @@ spring:
     password: ${RABBITMQ_PASSWORD:lms_rabbit_secure_pass_2026}
     listener:
       simple:
-        acknowledge-mode: manual
+        acknowledge-mode: auto
+        default-requeue-rejected: false
         prefetch: 20
         retry:
           enabled: true
@@ -88,6 +89,10 @@ spring:
           auth: ${MAIL_SMTP_AUTH:false}
           starttls:
             enable: ${MAIL_SMTP_STARTTLS:false}
+            required: ${MAIL_SMTP_STARTTLS_REQUIRED:false}
+          connectiontimeout: ${MAIL_SMTP_CONNECTION_TIMEOUT:10000}
+          timeout: ${MAIL_SMTP_TIMEOUT:10000}
+          writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT:10000}
         transport:
           protocol: smtp
 
@@ -99,7 +104,7 @@ spring:
     suffix: .html
     mode: HTML
     encoding: UTF-8
-    cache: false
+    cache: true
 
 # ------------------------------------------------------------------------------
 # Quản lý Giám sát Hệ thống (Actuator & Metrics)

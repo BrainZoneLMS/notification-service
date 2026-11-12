@@ -9,6 +9,7 @@ import com.lms.notification.model.dto.response.UnreadCountResponse;
 import com.lms.notification.model.entity.Notification;
 import com.lms.notification.model.enums.NotificationType;
 import com.lms.notification.model.exception.InvalidNotificationTypeException;
+import com.lms.notification.model.exception.InvalidSortFieldException;
 import com.lms.notification.model.exception.NotificationAccessDeniedException;
 import com.lms.notification.model.exception.NotificationNotFoundException;
 import com.lms.notification.repository.NotificationRepository;
@@ -28,6 +29,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -40,6 +42,9 @@ import java.util.UUID;
 public class NotificationServiceImpl implements NotificationService {
 
     private static final String UNREAD_CACHE_PREFIX = "notification:unread:";
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "isRead", "readAt", "type"
+    );
 
     private final NotificationRepository notificationRepository;
     private final NotificationMapper notificationMapper;
@@ -111,21 +116,6 @@ public class NotificationServiceImpl implements NotificationService {
                 .updatedCount(updatedCount)
                 .markedAt(requestTime)
                 .build();
-    }
-
-    @Override
-    @Transactional
-    public NotificationResponse deleteNotification(UUID notificationId, UUID userId) {
-        Notification notification = findAndCheckOwnership(notificationId, userId);
-
-        notification.setDeleted(true);
-        notification.setDeletedAt(Instant.now());
-        notification = notificationRepository.save(notification);
-
-        evictUnreadCache(userId);
-        log.info("Đã xóa mềm thông báo [{}] cho userId [{}]", notificationId, userId);
-
-        return notificationMapper.toResponse(notification);
     }
 
     @Override
@@ -217,6 +207,9 @@ public class NotificationServiceImpl implements NotificationService {
         if (request.getSort() != null && !request.getSort().isBlank()) {
             String[] parts = request.getSort().split(",");
             String property = parts[0].trim();
+            if (!ALLOWED_SORT_FIELDS.contains(property)) {
+                throw new InvalidSortFieldException(property);
+            }
             Sort.Direction direction = (parts.length > 1 && "asc".equalsIgnoreCase(parts[1].trim()))
                     ? Sort.Direction.ASC : Sort.Direction.DESC;
             sort = Sort.by(direction, property);

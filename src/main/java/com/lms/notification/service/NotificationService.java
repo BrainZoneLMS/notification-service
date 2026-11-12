@@ -37,11 +37,6 @@ public interface NotificationService {
     MarkAllReadResponse markAllAsRead(UUID userId);
 
     /**
-     * Xóa mềm một thông báo khỏi hộp thư cá nhân (BR-NOTIF-06).
-     */
-    NotificationResponse deleteNotification(UUID notificationId, UUID userId);
-
-    /**
      * Lấy số lượng thông báo chưa đọc kết hợp bộ đệm Redis Cache-Aside (TTL 1 giờ).
      */
     UnreadCountResponse getUnreadCount(UUID userId);

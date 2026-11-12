@@ -132,14 +132,10 @@ class NotificationControllerTest {
     }
 
     @Test
-    @DisplayName("DELETE /api/v1/notifications/{id} thành công")
-    void deleteNotification_Success() throws Exception {
-        when(notificationService.deleteNotification(notificationId, userId))
-                .thenReturn(sampleResponse);
-
+    @DisplayName("DELETE /api/v1/notifications/{id} không được hỗ trợ (HTTP 405 Method Not Allowed)")
+    void deleteNotification_MethodNotAllowed() throws Exception {
         mockMvc.perform(delete("/api/v1/notifications/" + notificationId)
                         .header("X-User-Id", userId.toString()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(status().isMethodNotAllowed());
     }
 }

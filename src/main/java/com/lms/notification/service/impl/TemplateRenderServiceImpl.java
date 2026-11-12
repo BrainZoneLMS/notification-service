@@ -11,17 +11,27 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.ITemplateEngine;
 import org.thymeleaf.context.Context;
 
-import java.util.Collections;
 import java.util.Map;
 
 /**
  * Hiện thực Service biên dịch mẫu giao diện Thymeleaf (In-App text & HTML Email).
- * Hỗ trợ nạp biểu thức template từ CSDL và thay thế biến ngữ cảnh theo nguyên tắc ECST.
+ * Hỗ trợ nạp biểu thức template từ CSDL và ánh xạ các mẫu Email sang file HTML trong templates/email/.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class TemplateRenderServiceImpl implements TemplateRenderService {
+
+    private static final Map<String, String> EMAIL_HTML_TEMPLATES = Map.of(
+            "USER_REGISTERED_EMAIL", "user-registered",
+            "PASSWORD_RESET_EMAIL", "password-reset",
+            "COURSE_APPROVED_EMAIL", "course-approved",
+            "COURSE_REJECTED_EMAIL", "course-rejected",
+            "COURSE_SUSPENDED_EMAIL", "course-suspended",
+            "ENROLLMENT_CREATED_EMAIL", "enrollment-confirm",
+            "CERTIFICATE_ISSUED_EMAIL", "certificate-issued",
+            "ANNOUNCEMENT_POSTED_EMAIL", "announcement"
+    );
 
     private final NotificationTemplateRepository templateRepository;
     private final ITemplateEngine templateEngine;
@@ -50,10 +60,11 @@ public class TemplateRenderServiceImpl implements TemplateRenderService {
     @Override
     public String renderBody(String templateCode, Map<String, Object> variables) {
         NotificationTemplate template = findActiveTemplate(templateCode);
+        String templateToRender = EMAIL_HTML_TEMPLATES.getOrDefault(templateCode, template.getBodyTemplate());
 
         try {
             Context context = buildContext(variables);
-            return templateEngine.process(template.getBodyTemplate(), context).trim();
+            return templateEngine.process(templateToRender, context).trim();
         } catch (Exception ex) {
             log.error("Lỗi biên dịch nội dung template [{}]: {}", templateCode, ex.getMessage(), ex);
             throw new TemplateRenderException(templateCode, ex);

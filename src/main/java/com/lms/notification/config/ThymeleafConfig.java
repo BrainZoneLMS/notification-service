@@ -1,5 +1,6 @@
 package com.lms.notification.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -17,6 +18,9 @@ import java.nio.charset.StandardCharsets;
 @Configuration
 public class ThymeleafConfig {
 
+    @Value("${spring.thymeleaf.cache:true}")
+    private boolean templateCacheEnabled = true;
+
     @Bean(name = "emailTemplateEngine")
     @Primary
     public TemplateEngine emailTemplateEngine() {
@@ -33,7 +37,7 @@ public class ThymeleafConfig {
         resolver.setTemplateMode(TemplateMode.HTML);
         resolver.setCharacterEncoding(StandardCharsets.UTF_8.name());
         resolver.setOrder(1);
-        resolver.setCacheable(false);
+        resolver.setCacheable(templateCacheEnabled);
         resolver.setCheckExistence(true);
         return resolver;
     }
@@ -42,7 +46,7 @@ public class ThymeleafConfig {
         StringTemplateResolver resolver = new StringTemplateResolver();
         resolver.setTemplateMode(TemplateMode.HTML);
         resolver.setOrder(2);
-        resolver.setCacheable(false);
+        resolver.setCacheable(templateCacheEnabled);
         return resolver;
     }
 }

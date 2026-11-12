@@ -31,8 +31,8 @@ public class SendOtpEmailRequest {
     private String otpCode;
 
     @Builder.Default
-    @Schema(description = "Thời gian hết hạn của mã OTP (phút)", example = "15", defaultValue = "15")
-    private int expirationMinutes = 15;
+    @Schema(description = "Thời gian hết hạn của mã OTP (phút)", example = "5", defaultValue = "5")
+    private int expirationMinutes = 5;
 
     @Builder.Default
     @Schema(description = "Mục đích gửi OTP (PASSWORD_RESET, VERIFY_ACCOUNT)", example = "PASSWORD_RESET", defaultValue = "PASSWORD_RESET")

@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -41,7 +42,7 @@ public class CourseEventListener {
             return;
         }
 
-        Map<String, Object> payload = envelope.payload() != null ? envelope.payload() : Map.of();
+        Map<String, Object> payload = envelope.payload() != null ? new HashMap<>(envelope.payload()) : new HashMap<>();
         log.info("[CourseEventListener] Xử lý sự kiện [{}] (ID: {})", eventType, eventId);
 
         switch (eventType) {

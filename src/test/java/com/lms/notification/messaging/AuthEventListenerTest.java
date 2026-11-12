@@ -1,5 +1,8 @@
 package com.lms.notification.messaging;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lms.common.event.DomainEventEnvelope;
 import com.lms.notification.model.entity.EmailLog;
 import com.lms.notification.repository.EmailLogRepository;
@@ -13,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.Map;
@@ -88,8 +92,23 @@ class AuthEventListenerTest {
                 .build();
         when(emailLogRepository.save(any(EmailLog.class))).thenReturn(savedLog);
 
-        // Kích hoạt xử lý
-        authEventListener.process(envelope);
+        // Kích hoạt xử lý đồng thời thu thập log để kiểm tra không lộ OTP plaintext
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthEventListener.class);
+        ListAppender<ILoggingEvent> listAppender = new ListAppender<>();
+        listAppender.start();
+        logger.addAppender(listAppender);
+
+        try {
+            authEventListener.process(envelope);
+        } finally {
+            logger.detachAppender(listAppender);
+            listAppender.stop();
+        }
+
+        // Bảo mật: không được ghi mã OTP plaintext vào log
+        assertThat(listAppender.list)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .noneMatch(msg -> msg.contains(testOtp));
 
         // Kiểm tra biến truyền vào templateRenderService
         @SuppressWarnings("unchecked")

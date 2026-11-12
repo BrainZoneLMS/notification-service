@@ -1,6 +1,7 @@
 package com.lms.notification.service;
 
 import com.lms.common.enums.NotificationChannel;
+import com.lms.notification.config.ThymeleafConfig;
 import com.lms.notification.model.entity.NotificationTemplate;
 import com.lms.notification.model.exception.TemplateNotFoundException;
 import com.lms.notification.repository.NotificationTemplateRepository;
@@ -15,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.thymeleaf.ITemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -90,5 +92,63 @@ class TemplateRenderServiceImplTest {
 
         assertThatThrownBy(() -> templateRenderService.renderBody("INVALID_CODE", Map.of()))
                 .isInstanceOf(TemplateNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Render đủ 8 mẫu Email từ file HTML trong templates/email/ với ThymeleafConfig thật")
+    void renderBody_EmailHtmlTemplatesWithRealEngine() {
+        TemplateRenderServiceImpl realService = new TemplateRenderServiceImpl(
+                templateRepository,
+                new ThymeleafConfig().emailTemplateEngine()
+        );
+
+        record TemplateCase(String code, Map<String, Object> vars, List<String> expectedSnippets) {}
+
+        List<TemplateCase> cases = List.of(
+                new TemplateCase("USER_REGISTERED_EMAIL",
+                        Map.of("email", "student@lms.vn", "fullName", "Nguyễn Văn A"),
+                        List.of("<!DOCTYPE html>", "HỆ THỐNG ĐÀO TẠO TRỰC TUYẾN LMS", "student@lms.vn", "Nguyễn Văn A")),
+                new TemplateCase("PASSWORD_RESET_EMAIL",
+                        Map.of("otp", "036709", "expiresInMinutes", 5),
+                        List.of("<!DOCTYPE html>", "YÊU CẦU ĐẶT LẠI MẬT KHẨU", "036709", "Người dùng", "5 phút")),
+                new TemplateCase("COURSE_APPROVED_EMAIL",
+                        Map.of("instructorName", "Thầy Minh", "courseTitle", "Spring Boot Microservices"),
+                        List.of("<!DOCTYPE html>", "KHÓA HỌC ĐÃ ĐƯỢC PHÊ DUYỆT!", "Thầy Minh", "Spring Boot Microservices")),
+                new TemplateCase("COURSE_REJECTED_EMAIL",
+                        Map.of("courseTitle", "Java Cơ Bản", "reason", "Thiếu bài tập cuối khóa"),
+                        List.of("<!DOCTYPE html>", "CẦN CHỈNH SỬA NỘI DUNG KHÓA HỌC", "Java Cơ Bản", "Thiếu bài tập cuối khóa")),
+                new TemplateCase("COURSE_SUSPENDED_EMAIL",
+                        Map.of("courseTitle", "Docker Thực Chiến", "reason", "Vi phạm bản quyền"),
+                        List.of("<!DOCTYPE html>", "TẠM NGƯNG XUẤT BẢN KHÓA HỌC", "Docker Thực Chiến", "Vi phạm bản quyền")),
+                new TemplateCase("ENROLLMENT_CREATED_EMAIL",
+                        Map.of("studentName", "Lan Anh", "courseTitle", "ReactJS", "courseId", "c-101"),
+                        List.of("<!DOCTYPE html>", "XÁC NHẬN GHI DANH THÀNH CÔNG", "Lan Anh", "ReactJS", "https://lms.brainzone.vn/learning/courses/c-101")),
+                new TemplateCase("CERTIFICATE_ISSUED_EMAIL",
+                        Map.of("studentName", "Lan Anh", "courseTitle", "ReactJS", "certificateCode", "CERT-2026", "downloadUrl", "https://cdn.lms/cert.pdf"),
+                        List.of("<!DOCTYPE html>", "CHỨNG CHỈ TỐT NGHIỆP KHÓA HỌC", "CERT-2026", "https://cdn.lms/cert.pdf")),
+                new TemplateCase("ANNOUNCEMENT_POSTED_EMAIL",
+                        Map.of("studentName", "Lan Anh", "instructorName", "Cô Hoa", "courseTitle", "SQL", "title", "Lịch thi", "content", "Thi vào thứ 7"),
+                        List.of("<!DOCTYPE html>", "THÔNG BÁO TỪ GIẢNG VIÊN KHÓA HỌC", "Lịch thi", "Thi vào thứ 7"))
+        );
+
+        for (TemplateCase tc : cases) {
+            when(templateRepository.findByCodeAndIsActiveTrue(tc.code()))
+                    .thenReturn(Optional.of(NotificationTemplate.builder()
+                            .code(tc.code())
+                            .name(tc.code())
+                            .channel(NotificationChannel.EMAIL)
+                            .subjectTemplate("Khóa học \"[(${courseTitle})]\" thông báo")
+                            .bodyTemplate("<p>fallback</p>")
+                            .isActive(true)
+                            .build()));
+
+            String rendered = realService.renderBody(tc.code(), tc.vars());
+            for (String expected : tc.expectedSnippets()) {
+                assertThat(rendered).contains(expected);
+            }
+        }
+
+        String renderedSubject = realService.renderSubject("COURSE_APPROVED_EMAIL", Map.of("courseTitle", "Microservices"));
+        assertThat(renderedSubject).isEqualTo("Khóa học \"Microservices\" thông báo");
     }
 }

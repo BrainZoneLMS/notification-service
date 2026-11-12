@@ -1,19 +1,20 @@
 package com.lms.notification.messaging;
 
 import com.lms.common.event.DomainEventEnvelope;
-import com.rabbitmq.client.Channel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.util.Map;
 
 /**
  * Consumer điều phối tiếp nhận thông điệp từ hàng đợi RabbitMQ (notification.events.queue).
- * Sử dụng chế độ xác nhận thủ công (Manual ACK per ADR-001) và điều phối tới 5 Listener chuyên biệt.
+ * Sử dụng acknowledge-mode: auto kết hợp Spring Retry (3 lần) và default-requeue-rejected: false
+ * để tự động ACK khi thành công hoặc chuyển NACK (requeue=false) sang DLQ sau khi hết retry.
  */
 @Slf4j
 @Component
@@ -25,48 +26,50 @@ public class NotificationEventConsumer {
     private final EnrollmentEventListener enrollmentEventListener;
     private final AssessmentEventListener assessmentEventListener;
     private final CommunityEventListener communityEventListener;
+    private final IdempotencyHandler idempotencyHandler;
 
     @RabbitListener(queues = "${lms.notification.rabbitmq.queue:notification.events.queue}")
-    public void onMessage(DomainEventEnvelope<Map<String, Object>> envelope, Message message, Channel channel) throws IOException {
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        String routingKey = message.getMessageProperties().getReceivedRoutingKey();
+    public void onMessage(DomainEventEnvelope<Map<String, Object>> envelope, Message message) {
+        String routingKey = (message != null && message.getMessageProperties() != null)
+                ? message.getMessageProperties().getReceivedRoutingKey()
+                : null;
         String eventType = envelope != null ? envelope.eventType() : "UNKNOWN";
 
         log.info("[NotificationEventConsumer] Nhận thông điệp từ RabbitMQ: RoutingKey=[{}], EventType=[{}], EventId=[{}]",
                 routingKey, eventType, envelope != null ? envelope.eventId() : "null");
 
         if (envelope == null || envelope.eventId() == null) {
-            log.warn("Bỏ qua thông điệp không hợp lệ (envelope null hoặc thiếu eventId). ACK an toàn.");
-            channel.basicAck(deliveryTag, false);
-            return;
+            log.warn("Từ chối thông điệp không hợp lệ (envelope null hoặc thiếu eventId). Chuyển hướng sang DLQ.");
+            throw new AmqpRejectAndDontRequeueException("Invalid domain event envelope: missing envelope or eventId");
         }
 
         try {
-            // Điều phối xử lý dựa trên Routing Key hoặc Event Type
-            if (isAuthEvent(routingKey, eventType)) {
-                authEventListener.process(envelope);
-            } else if (isCourseEvent(routingKey, eventType)) {
-                courseEventListener.process(envelope);
-            } else if (isEnrollmentEvent(routingKey, eventType)) {
-                enrollmentEventListener.process(envelope);
-            } else if (isAssessmentEvent(routingKey, eventType)) {
-                assessmentEventListener.process(envelope);
-            } else if (isCommunityEvent(routingKey, eventType)) {
-                communityEventListener.process(envelope);
-            } else {
-                log.warn("Không tìm thấy Listener phù hợp cho sự kiện: RoutingKey=[{}], Type=[{}]. ACK an toàn.",
-                        routingKey, eventType);
+            dispatchEvent(envelope, routingKey, eventType);
+        } catch (DataIntegrityViolationException ex) {
+            // Chống race condition khi hai delivery của cùng eventId chạy song song qua idempotency check
+            if (idempotencyHandler.isAlreadyConsumed(envelope.eventId())) {
+                log.info("Sự kiện [{}] (EventId: [{}]) đã được xử lý đồng thời trước đó. Bỏ qua an toàn.",
+                        eventType, envelope.eventId());
+                return;
             }
+            throw ex;
+        }
+    }
 
-            // Xác nhận xử lý thành công (Basic ACK)
-            channel.basicAck(deliveryTag, false);
-            log.debug("Đã gửi basicAck thành công cho deliveryTag: {}", deliveryTag);
-
-        } catch (Exception ex) {
-            log.error("Lỗi nghiêm trọng khi xử lý sự kiện [{}]: {}. Chuyển hướng sang DLQ.",
-                    eventType, ex.getMessage(), ex);
-            // Từ chối thông điệp không requeue (requeue = false) -> tự động chuyển sang DLX lms.events.dlx
-            channel.basicNack(deliveryTag, false, false);
+    private void dispatchEvent(DomainEventEnvelope<Map<String, Object>> envelope, String routingKey, String eventType) {
+        if (isAuthEvent(routingKey, eventType)) {
+            authEventListener.process(envelope);
+        } else if (isCourseEvent(routingKey, eventType)) {
+            courseEventListener.process(envelope);
+        } else if (isEnrollmentEvent(routingKey, eventType)) {
+            enrollmentEventListener.process(envelope);
+        } else if (isAssessmentEvent(routingKey, eventType)) {
+            assessmentEventListener.process(envelope);
+        } else if (isCommunityEvent(routingKey, eventType)) {
+            communityEventListener.process(envelope);
+        } else {
+            log.warn("Không tìm thấy Listener phù hợp cho sự kiện: RoutingKey=[{}], Type=[{}]. Bỏ qua an toàn.",
+                    routingKey, eventType);
         }
     }
 

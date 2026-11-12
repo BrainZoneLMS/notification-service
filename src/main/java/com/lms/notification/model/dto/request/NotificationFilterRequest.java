@@ -20,13 +20,13 @@ public class NotificationFilterRequest {
 
     @Min(value = 0, message = "Chỉ số trang (page) phải từ 0 trở lên")
     @Builder.Default
-    @Schema(description = "Số thứ tự trang (0-based)", defaultValue = "0", example = "0")
+    @Schema(description = "Số thứ tự trang (0-based) phục vụ lazy load / infinite scroll", defaultValue = "0", example = "0")
     private int page = 0;
 
     @Min(value = 1, message = "Kích thước trang (size) tối thiểu là 1")
     @Max(value = 100, message = "Kích thước trang (size) tối đa là 100")
     @Builder.Default
-    @Schema(description = "Số bản ghi mỗi trang", defaultValue = "20", example = "20")
+    @Schema(description = "Số bản ghi mỗi lượt tải (lazy load batch size)", defaultValue = "20", example = "20")
     private int size = 20;
 
     @Schema(description = "Lọc theo trạng thái đọc (true: đã đọc, false: chưa đọc, null: tất cả)", example = "false")

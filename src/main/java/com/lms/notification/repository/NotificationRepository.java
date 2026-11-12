@@ -61,7 +61,7 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
      */
     @Modifying
     @Query("UPDATE Notification n SET n.isRead = true, n.readAt = CURRENT_TIMESTAMP, n.updatedAt = CURRENT_TIMESTAMP " +
-           "WHERE n.userId = :userId AND n.isRead = false AND n.createdAt <= :requestTime")
+           "WHERE n.userId = :userId AND n.isRead = false AND n.isDeleted = false AND n.createdAt <= :requestTime")
     int markAllAsReadByUserIdBefore(@Param("userId") UUID userId, @Param("requestTime") Instant requestTime);
 
     /**
@@ -69,13 +69,6 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
      */
     @Modifying
     @Query("UPDATE Notification n SET n.isRead = true, n.readAt = CURRENT_TIMESTAMP, n.updatedAt = CURRENT_TIMESTAMP " +
-           "WHERE n.userId = :userId AND n.isRead = false")
+           "WHERE n.userId = :userId AND n.isRead = false AND n.isDeleted = false")
     int markAllAsReadByUserId(@Param("userId") UUID userId);
-
-    /**
-     * Dọn dẹp vật lý các bản ghi đã xóa mềm vượt quá ngưỡng thời gian quy định (BR-NOTIF-06).
-     */
-    @Modifying
-    @Query(value = "DELETE FROM notifications WHERE is_deleted = true AND deleted_at < :threshold", nativeQuery = true)
-    int purgeDeletedNotificationsBefore(@Param("threshold") Instant threshold);
 }
