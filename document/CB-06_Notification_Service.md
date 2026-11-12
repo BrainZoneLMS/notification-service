@@ -2,9 +2,9 @@
 id: CB-06
 type: codebase-architecture
 title: Codebase Architecture — Notification Service
-status: draft
-version: 0.2
-last_updated: 2026-10-01
+status: approved
+version: 1.0
+last_updated: 2026-11-13
 relates_to: [DES-SRV-06, REQ-001, ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-007, ADR-008, ADR-009, UC-COM-06]
 ---
 
@@ -29,44 +29,45 @@ notification-service/
 │   │   │   │   ├── AsyncMailConfig.java                 # VirtualThreadTaskExecutor ("notif-mail-") per ADR-007
 │   │   │   │   ├── RabbitMQConfig.java                  # Topic exchange lms.events, DLX, DLQ, bindings
 │   │   │   │   ├── RedisConfig.java                     # Lettuce connection factory & RedisTemplate
-│   │   │   │   ├── SecurityConfig.java                  # Resource Server lọc header X-User-Id, X-User-Roles
 │   │   │   │   ├── ThymeleafConfig.java                 # Template resolver cho email và in-app templates
-│   │   │   │   ├── OpenApiConfig.java                   # Swagger / OpenAPI 3.0
-│   │   │   │   ├── CorsConfig.java                      # Cấu hình CORS
-│   │   │   │   └── JacksonConfig.java                   # Hỗ trợ JSONB data column & JavaTimeModule
+│   │   │   │   ├── OpenApiConfig.java                   # Swagger / OpenAPI 3.0 (multi-server configuration)
+│   │   │   │   └── JacksonConfig.java                   # Tolerant Reader (FAIL_ON_UNKNOWN_PROPERTIES=false) & JavaTimeModule
 │   │   │   │
 │   │   │   ├── controller/                              # [CONTROLLER] Tầng tiếp nhận HTTP REST API
-│   │   │   │   ├── NotificationController.java          # /api/v1/notifications/** (list, unread-count, read, read-all, delete)
+│   │   │   │   ├── NotificationController.java          # /api/v1/notifications/** (list lazy load, unread-count, read, read-all)
+│   │   │   │   ├── InternalEmailController.java         # /internal/notifications/email/otp (tiếp nhận gửi OTP từ Auth Service)
 │   │   │   │   ├── NotificationMetricsController.java   # /internal/notifications/metrics (cho Gateway/Admin BFF)
 │   │   │   │   └── advice/
-│   │   │   │       └── GlobalExceptionHandler.java      # @RestControllerAdvice → RFC 7807 Problem Details
+│   │   │   │       └── GlobalExceptionHandler.java      # @RestControllerAdvice → RFC 7807 Problem Details (kèm 405 Method Not Allowed)
 │   │   │   │
 │   │   │   ├── service/                                 # [SERVICE] Tầng xử lý nghiệp vụ
-│   │   │   │   ├── NotificationService.java             # interface: quản lý in-app notifications (UC-COM-06)
+│   │   │   │   ├── NotificationService.java             # interface: quản lý in-app notifications (UC-COM-06, lazy loading)
 │   │   │   │   ├── EmailDispatchService.java            # interface: gửi mail bất đồng bộ (Virtual Threads), logging & retry
 │   │   │   │   ├── TemplateRenderService.java           # interface: biên dịch động mẫu Thymeleaf (In-app & HTML Email)
 │   │   │   │   ├── NotificationMetricsService.java      # interface: tổng hợp số liệu throughput in-app & email
-│   │   │   │   └── impl/                                # Hiện thực chi tiết
-│   │   │   │       ├── NotificationServiceImpl.java
-│   │   │   │       ├── EmailDispatchServiceImpl.java
-│   │   │   │       ├── TemplateRenderServiceImpl.java
-│   │   │   │       └── NotificationMetricsServiceImpl.java
+│   │   │   │   ├── impl/                                # Hiện thực chi tiết
+│   │   │   │   │   ├── NotificationServiceImpl.java
+│   │   │   │   │   ├── EmailDispatchServiceImpl.java
+│   │   │   │   │   ├── TemplateRenderServiceImpl.java
+│   │   │   │   │   └── NotificationMetricsServiceImpl.java
+│   │   │   │   └── worker/                              # Background Scheduled Tasks
+│   │   │   │       └── EmailRetryWorker.java            # Quét batch 50 email FAILED (Optimistic Locking @Version)
 │   │   │   │
 │   │   │   ├── repository/                              # [REPOSITORY] Tầng truy xuất dữ liệu Spring Data JPA
-│   │   │   │   ├── NotificationRepository.java          # Truy vấn & soft-delete thông báo in-app
-│   │   │   │   ├── EmailLogRepository.java              # Ghi vết & lọc email lỗi để retry
+│   │   │   │   ├── NotificationRepository.java          # Truy vấn phân trang Lazy loading thông báo in-app
+│   │   │   │   ├── EmailLogRepository.java              # Ghi vết & lọc email lỗi để retry (@Version optimistic lock)
 │   │   │   │   ├── NotificationTemplateRepository.java  # Quản lý mã template HTML / in-app
-│   │   │   │   └── ConsumedEventRepository.java         # Chốt chặn Idempotent Consumer (immutable)
+│   │   │   │   └── ConsumedEventRepository.java         # Chốt chặn Idempotent Consumer (Persistable<UUID>, immutable)
 │   │   │   │
 │   │   │   ├── model/                                   # [MODEL] Thực thể JPA, DTOs & Enums
 │   │   │   │   ├── entity/                              # JPA Entities (@Entity)
-│   │   │   │   │   ├── Notification.java                # Thông báo trong ứng dụng (In-app Notification Center)
-│   │   │   │   │   ├── EmailLog.java                    # Nhật ký gửi email giao dịch tự động
+│   │   │   │   │   ├── Notification.java                # Thông báo trong ứng dụng (In-app Notification Center, @SQLRestriction)
+│   │   │   │   │   ├── EmailLog.java                    # Nhật ký gửi email giao dịch tự động (khóa version @Version)
 │   │   │   │   │   ├── NotificationTemplate.java        # Danh mục mẫu thông báo / email Thymeleaf
-│   │   │   │   │   └── ConsumedEvent.java               # Bảng chốt chặn Idempotency (ADR-001)
+│   │   │   │   │   └── ConsumedEvent.java               # Bảng chốt chặn Idempotency (Persistable<UUID>)
 │   │   │   │   ├── dto/
-│   │   │   │   │   ├── request/                         # NotificationFilterRequest (page, size, isRead, type, sort)
-│   │   │   │   │   └── response/                        # NotificationResponse, UnreadCountResponse, MarkAllReadResponse...
+│   │   │   │   │   ├── request/                         # NotificationFilterRequest, SendOtpEmailRequest
+│   │   │   │   │   └── response/                        # NotificationResponse, UnreadCountResponse, MarkAllReadResponse, SendEmailResponse...
 │   │   │   │   ├── enums/
 │   │   │   │   │   ├── NotificationType.java            # SYSTEM, COURSE, ENROLLMENT, ASSESSMENT, COMMUNITY
 │   │   │   │   │   ├── EmailStatus.java                 # PENDING, SENT, FAILED
@@ -75,6 +76,7 @@ notification-service/
 │   │   │   │       ├── NotificationNotFoundException.java
 │   │   │   │       ├── NotificationAccessDeniedException.java
 │   │   │   │       ├── InvalidNotificationTypeException.java
+│   │   │   │       ├── InvalidSortFieldException.java
 │   │   │   │       ├── TemplateNotFoundException.java
 │   │   │   │       ├── TemplateRenderException.java
 │   │   │   │       └── EmailDispatchFailedException.java
@@ -85,6 +87,8 @@ notification-service/
 │   │   │   │   ├── EnrollmentEventListener.java         # enrollment.# (CREATED, COMPLETED, CERTIFICATE_ISSUED)
 │   │   │   │   ├── AssessmentEventListener.java         # assessment.quiz.submitted
 │   │   │   │   ├── CommunityEventListener.java          # community.# (QA, REVIEW, ANNOUNCEMENT)
+│   │   │   │   ├── EventPayloadHelper.java              # Helper trích xuất an toàn & defensive copy payload
+│   │   │   │   ├── NotificationEventConsumer.java       # Điều phối chung luồng consumer
 │   │   │   │   └── IdempotencyHandler.java              # Handler kiểm tra & lưu consumed_events (ADR-001)
 │   │   │   │
 │   │   │   └── mapper/                                  # MapStruct: Entity <-> DTO
@@ -98,7 +102,8 @@ notification-service/
 │   │       ├── db/migration/                            # Flyway SQL migrations
 │   │       │   ├── V1__init_schema.sql                  # Tạo 4 bảng chính & extension pgcrypto
 │   │       │   ├── V2__seed_templates.sql               # Seed danh mục 15 templates mẫu
-│   │       │   └── V3__indexes.sql                      # Chỉ mục tối ưu truy vấn & partial index
+│   │       │   ├── V3__indexes.sql                      # Chỉ mục tối ưu truy vấn & partial index
+│   │       │   └── V4__add_email_log_version_and_purge_indexes.sql # Bổ sung version (@Version) & idx_email_logs_failed_created
 │   │       ├── templates/email/                         # Thymeleaf HTML Templates cho 15 sự kiện
 │   │       │   ├── user-registered.html
 │   │       │   ├── password-reset.html
@@ -112,19 +117,20 @@ notification-service/
 │   │
 │   └── test/
 │       └── java/com/lms/notification/
+│           ├── config/                                  # Unit tests cấu hình (Bean wiring)
+│           │   └── ConfigWiringTest.java
 │           ├── controller/                              # MockMvc Controller tests
-│           │   └── NotificationControllerTest.java
+│           │   ├── NotificationControllerTest.java
+│           │   └── InternalEmailControllerTest.java
 │           ├── service/                                 # JUnit 5 + Mockito Unit tests (không load Spring context)
 │           │   ├── NotificationServiceImplTest.java
 │           │   ├── TemplateRenderServiceImplTest.java
 │           │   └── EmailDispatchServiceImplTest.java
-│           ├── messaging/                               # Test Consumer & Idempotency
-│           │   ├── IdempotencyHandlerTest.java
-│           │   └── RabbitMQConsumerIntegrationTest.java
-│           └── integration/                             # @SpringBootTest + Testcontainers (Postgres, Redis, RabbitMQ)
-│               ├── NotificationControllerIntegrationTest.java
-│               ├── RedisUnreadCacheIntegrationTest.java
-│               └── NotificationFlowE2ETest.java
+│           └── messaging/                               # Test Consumer, Idempotency & Concurrency
+│               ├── AuthEventListenerTest.java
+│               ├── EventPayloadImmutabilityTest.java
+│               ├── IdempotencyHandlerTest.java
+│               └── NotificationEventConsumerConcurrencyTest.java
 │
 ├── Dockerfile                                           # Multi-stage build (Temurin Java 21)
 ├── .env.example                                         # File mẫu biến môi trường
@@ -141,7 +147,7 @@ notification-service/
 | `repository` | Truy xuất dữ liệu CSDL qua Spring Data JPA (`NotificationRepository`, `EmailLogRepository`, `NotificationTemplateRepository`, `ConsumedEventRepository`) | Thao tác trên `model.entity` |
 | `model` | Chứa Entity JPA (`entity/`), Data Transfer Objects (`dto/request/`, `dto/response/`), Enums trạng thái (`enums/`) và Exception nghiệp vụ (`exception/`) | Độc lập, được sử dụng bởi các tầng khác |
 | `messaging` | Lắng nghe 15 Domain Events từ RabbitMQ (`lms.events`), kiểm tra khử trùng lặp Idempotency (`IdempotencyHandler`), chuyển tiếp sang `service` | Gọi `service`, `repository`, `model` |
-| `config` | Cấu hình kỹ thuật nền tảng: RabbitMQ exchange/queue/DLX, Redis cache, Java 21 Virtual Threads Mail, Security header filter, Thymeleaf | Độc lập, cấu hình cho toàn app |
+| `config` | Cấu hình kỹ thuật nền tảng: RabbitMQ exchange/queue/DLX, Redis cache, Java 21 Virtual Threads Mail, Thymeleaf template resolvers, Jackson tolerant reader, OpenApi | Độc lập, cấu hình cho toàn app |
 | `mapper` | MapStruct ánh xạ Entity <-> DTO hiệu năng cao tại compile-time | Ánh xạ giữa `model.entity` và `model.dto` |
 
 ---
@@ -150,23 +156,25 @@ notification-service/
 
 ### 2.1. Sơ đồ tổng quan từ UI/UX hoặc Service khác đến Database, Redis, RabbitMQ & SMTP
 
-UI/UX không truy cập trực tiếp vào database. Mọi request quản lý thông báo in-app đều đi qua API Gateway đối với public API (`/api/v1/notifications/**`), hoặc đi qua mạng nội bộ tới Internal Controller đối với BFF/service khác (`/internal/notifications/metrics`). 
+UI/UX không truy cập trực tiếp vào database. Mọi request quản lý thông báo in-app đều đi qua API Gateway đối với public API (`/api/v1/notifications/**`), hoặc đi qua mạng nội bộ tới Internal Controller đối với BFF/service khác (`/internal/notifications/metrics`, `/internal/notifications/email/otp`). 
 
 Đồng thời, **Notification Service** là điểm cuối thuần túy (Pure Leaf Consumer) lắng nghe 15 Domain Events phát tán từ 5 service nguồn (Auth, Course, Enrollment, Assessment, Community) thông qua RabbitMQ Topic Exchange `lms.events`. Dịch vụ này **không phát hành Domain Event ra ngoài** và **không gọi OpenFeign đồng bộ ngược lại các Domain Services** (tuân thủ 100% nguyên tắc Event-Carried State Transfer - ECST).
 
 ```mermaid
 flowchart TD
   UI["Web / Mobile UI/UX"] -->|HTTPS /api/v1/notifications/**| GW["API Gateway (:8080)"]
-  OTHER["Admin BFF / Microservices khác"] -->|OpenFeign /internal/**| INTERNAL["Internal Controller\n(NotificationMetricsController)"]
+  OTHER["Auth Service / Admin BFF / Services khác"] -->|HTTP /internal/**| INTERNAL["Internal Controllers\n(NotificationMetricsController, InternalEmailController)"]
 
   GW -->|Forward: X-User-Id, X-User-Roles, X-Correlation-Id| PUBLIC["Public Controller\n(NotificationController)"]
 
   PUBLIC --> NOTIF_SVC["In-App Notification Service\n(NotificationServiceImpl)"]
   INTERNAL --> METRIC_SVC["Notification Metrics Service\n(NotificationMetricsServiceImpl)"]
+  INTERNAL --> EMAIL_SVC["Email Dispatch Service\n(EmailDispatchServiceImpl)"]
 
   NOTIF_SVC --> REDIS_CACHE[("Redis 7: notification:unread:{userId}")]
   NOTIF_SVC --> DOMAIN["Domain Entities & Invariants\n(Notification, BR-NOTIF-01..06)"]
   METRIC_SVC --> DOMAIN
+  EMAIL_SVC --> DOMAIN
 
   DOMAIN --> REPO["Spring Data JPA Repositories"]
   REPO --> DB[("PostgreSQL: notification_db")]
@@ -177,7 +185,7 @@ flowchart TD
     QUEUE --> LISTENERS["RabbitMQ Event Listeners\n(Auth, Course, Enroll, Assess, Comm)"]
     
     LISTENERS --> IDEMPOTENT{"Check Idempotency\nconsumed_events (consumed_event_id)"}
-    IDEMPOTENT -->|Already Processed| ACK_EARLY["Basic ACK\n(Skip Duplicates)"]
+    IDEMPOTENT -->|Already Processed| ACK_EARLY["Auto ACK\n(Skip Duplicates)"]
     IDEMPOTENT -->|New Event| TPL["Template Engine\n(Thymeleaf Dynamic Rendering)"]
     
     TPL --> TX["Atomic Transaction\n(notifications + consumed_events + email_logs)"]
@@ -200,7 +208,7 @@ flowchart TD
 **Ý nghĩa các đường đi:**
 
 1. **UI/UX → Gateway → Public Controller:** Client gửi request tới Gateway; Gateway xác thực JWT ở edge, forward identity headers (`X-User-Id`, `X-User-Roles`, `X-Correlation-Id`) vào `NotificationController`.
-2. **Notification Service → Redis Cache:** `NotificationServiceImpl` áp dụng Cache-Aside: tra cứu Redis `notification:unread:{userId}` cho badge icon. Nếu cache miss, đếm từ PostgreSQL và nạp lại Redis với TTL 1 giờ. Khi có thay đổi (đọc thông báo, đọc tất cả, xóa mềm, thông báo mới), khóa cache bị vô hiệu hóa hoặc gán lại tương ứng.
+2. **Notification Service → Redis Cache:** `NotificationServiceImpl` áp dụng Cache-Aside: tra cứu Redis `notification:unread:{userId}` cho badge icon. Nếu cache miss, đếm từ PostgreSQL và nạp lại Redis với TTL 1 giờ. Khi có thay đổi (đọc thông báo, đọc tất cả, thông báo mới), khóa cache bị vô hiệu hóa hoặc gán lại tương ứng.
 3. **Core Services → RabbitMQ → Event Listeners:** 5 Microservices xuất bản Domain Events mang đủ dữ liệu hiển thị (ECST). Listener tiếp nhận thông điệp, kiểm tra `consumed_events` chống trùng lặp.
 4. **Template Engine → Database Atomic Commit:** Listener lấy template từ `notification_templates`, nạp payload vào Thymeleaf để sinh tiêu đề/nội dung in-app và HTML email. CSDL thực hiện ghi nguyên tử 3 bảng: `notifications` (chưa đọc), `consumed_events` (chốt chặn idempotency) và `email_logs` (`PENDING`).
 5. **Virtual Threads → SMTP Dispatcher:** Tác vụ gửi email được bàn giao cho `mailTaskExecutor` chạy trên Java 21 Virtual Threads, kết nối SMTP máy chủ ngoại vi qua TLS mà không bao giờ chặn luồng xử lý RabbitMQ Listener hay API người dùng.
@@ -330,19 +338,22 @@ Chuẩn response bao bọc: thành công `{ "data": {...} }` hoặc `{ "data": [
 
 | Endpoint | Method | Request Query / Body | Response (2xx) | Status | Error Response |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| `/api/v1/notifications` | GET | Query: `page,size,isRead,type,sort` | `{data:[NotificationResponse], pagination:{...}}` | `200` | `400 INVALID_NOTIFICATION_TYPE` |
+| `/api/v1/notifications` | GET | Query: `page,size,isRead,type,sort` (Allowlist: `createdAt,updatedAt,isRead,readAt,type`) | `{data:[NotificationResponse], pagination:{..., last: true/false}}` | `200` | `400 INVALID_NOTIFICATION_TYPE`, `400 INVALID_SORT_FIELD` |
 | `/api/v1/notifications/unread-count` | GET | — (Header `X-User-Id`) | `{data: {unreadCount: 5}}` | `200` | `401 TOKEN_INVALID` |
 | `/api/v1/notifications/{id}/read` | PATCH | Path: `id` (UUID) | `{data: {id, isRead: true, readAt, updatedAt}}` | `200` | `404 NOTIFICATION_NOT_FOUND`, `403 NOTIFICATION_ACCESS_DENIED` |
 | `/api/v1/notifications/read-all` | PATCH | — (Header `X-User-Id`) | `{data: {updatedCount: 5, markedAt}}` | `200` | `401 TOKEN_INVALID` |
-| `/api/v1/notifications/{id}` | DELETE | Path: `id` (UUID) | `{data: {id, isDeleted: true, deletedAt}}` | `200` | `404 NOTIFICATION_NOT_FOUND`, `403 NOTIFICATION_ACCESS_DENIED` |
 
-### 3.2. Internal REST APIs (`/internal/**`, không public, chỉ Gateway/Admin BFF gọi nội bộ)
+> [!NOTE]
+> Endpoint `DELETE /api/v1/notifications/{id}` đã bị loại bỏ theo chính sách lưu trữ bất biến (`BR-NOTIF-06`). Bất kỳ yêu cầu HTTP DELETE nào sẽ bị từ chối với HTTP 405 Method Not Allowed (`INVALID_REQUEST`).
 
-| Endpoint | Method | Response | Timeout/Fallback |
-| :--- | :--- | :--- | :--- |
-| `/internal/notifications/metrics` | GET | `{data: {totalInAppSent, totalEmailSent, emailSuccessRate, unreadRate, asOf}}` | 2s; BFF trả cache gần nhất khi lỗi |
-| `/actuator/health` | GET | `{status: "UP", components: {db: {...}, redis: {...}, rabbit: {...}, mail: {...}}}` | 1s |
-| `/actuator/prometheus` | GET | Metrics Prometheus format (jvm, rabbitmq consumer lag, mail dispatch latency) | Không expose qua Gateway |
+### 3.2. Internal REST APIs (`/internal/**`, không public, chỉ Gateway/BFF/Service nội bộ gọi)
+
+| Endpoint | Method | Request Body | Response | Timeout/Fallback |
+| :--- | :--- | :--- | :--- | :--- |
+| `/internal/notifications/email/otp` | POST | JSON: `SendOtpEmailRequest` (`email, otp, type, expiresInMinutes`) | `{data: {emailLogId, recipientEmail, status: "PENDING", sentAt}}` | 3s; Async Virtual Thread |
+| `/internal/notifications/metrics` | GET | — | `{data: {totalInAppSent, totalEmailSent, emailSuccessRate, unreadRate, asOf}}` | 2s; BFF trả cache gần nhất khi lỗi |
+| `/actuator/health` | GET | — | `{status: "UP", components: {db: {...}, redis: {...}, rabbit: {...}, mail: {...}}}` | 1s |
+| `/actuator/prometheus` | GET | — | Metrics Prometheus format (jvm, rabbitmq consumer lag, mail dispatch latency) | Không expose qua Gateway |
 
 ### 3.3. Quy ước mã HTTP Status
 
@@ -350,10 +361,11 @@ Chuẩn response bao bọc: thành công `{ "data": {...} }` hoặc `{ "data": [
 | :---: | :--- |
 | `200` | Thao tác truy vấn hoặc cập nhật trạng thái thông báo thành công |
 | `204` | Xử lý thành công không kèm body nội dung |
-| `400` | Tham số lọc danh mục `type` hoặc phân trang không hợp lệ |
+| `400` | Tham số lọc danh mục `type` hoặc trường sắp xếp `sort` không hợp lệ (`INVALID_SORT_FIELD`) |
 | `401` | Chưa xác thực danh tính hoặc thiếu header danh tính từ Gateway |
 | `403` | Cố ý truy cập hoặc thao tác trên thông báo thuộc tài khoản người khác (`NOTIFICATION_ACCESS_DENIED`) |
-| `404` | Không tìm thấy thông báo hoặc bản ghi đã bị xóa mềm |
+| `404` | Không tìm thấy thông báo hoặc bản ghi đã bị ẩn |
+| `405` | Phương thức HTTP không được hỗ trợ (ví dụ: client gửi lệnh `DELETE /api/v1/notifications/{id}`) |
 | `500` | Lỗi máy chủ nội bộ hoặc lỗi biên dịch template Thymeleaf (`TEMPLATE_RENDER_ERROR`) |
 | `502` | Máy chủ SMTP ngoại vi từ chối kết nối hoặc lỗi đường truyền mạng |
 | `503` | CSDL PostgreSQL hoặc Redis không sẵn sàng |
@@ -389,21 +401,21 @@ Danh mục đầy đủ các mã lỗi (`NOTIFICATION_NOT_FOUND`, `NOTIFICATION_
 
 | Bảng | Vai trò | Ghi chú thực thi |
 | :--- | :--- | :--- |
-| `notifications` | Lưu trữ thông báo trong ứng dụng cá nhân (In-app Notification Center) | `user_id` logical reference; hỗ trợ soft-delete (`is_deleted`, `deleted_at`); `data` kiểu `JSONB` |
-| `email_logs` | Lưu nhật ký gửi email giao dịch, hỗ trợ kiểm toán và cơ chế retry | `status` kiểu varchar (`PENDING`, `SENT`, `FAILED`); `retry_count >= 0`; `error_message` ghi vết lỗi SMTP |
+| `notifications` | Lưu trữ thông báo trong ứng dụng cá nhân (In-app Notification Center) | `user_id` logical reference; lưu trữ bất biến phục vụ lazy loading; duy trì `is_deleted` tương thích ngược; `data` kiểu `JSONB` |
+| `email_logs` | Lưu nhật ký gửi email giao dịch, hỗ trợ kiểm toán và cơ chế retry batch | Khóa phiên bản `version` (`@Version` optimistic lock); `status` kiểu varchar (`PENDING`, `SENT`, `FAILED`); `retry_count >= 0` |
 | `notification_templates` | Quản lý mẫu nội dung đa kênh (In-app text & Thymeleaf HTML Email) | `code` unique (e.g. `CERTIFICATE_ISSUED_EMAIL`); `channel` (`IN_APP`, `EMAIL`) |
-| `consumed_events` | Bảng chốt chặn Idempotent Consumer (ADR-001) | PK `consumed_event_id` UUID; lưu vết `event_type`, `producer`, `correlation_id`, `consumed_at` |
+| `consumed_events` | Bảng chốt chặn Idempotent Consumer (ADR-001) | PK `consumed_event_id` UUID; hiện thực `Persistable<UUID>` (`isNew=true`); lưu vết `event_type`, `producer`, `correlation_id` |
 
 ### 4.3. Schema (Entity JPA tương ứng `model/entity/`)
 
 * Mỗi bảng ↔ 1 class `@Entity` cùng tên (PascalCase, số ít) với khóa chính tuân thủ quy ước `<tên bảng_id>`:
   * `notifications` → `Notification` (PK `notification_id` / `notificationId`)
-  * `email_logs` → `EmailLog` (PK `email_log_id` / `emailLogId`)
+  * `email_logs` → `EmailLog` (PK `email_log_id` / `emailLogId`, `@Version private Integer version`)
   * `notification_templates` → `NotificationTemplate` (PK `notification_template_id` / `notificationTemplateId`)
-  * `consumed_events` → `ConsumedEvent` (PK `consumed_event_id` / `consumedEventId`)
+  * `consumed_events` → `ConsumedEvent` (PK `consumed_event_id` / `consumedEventId`, implements `Persistable<UUID>`)
 * `NotificationType`, `EmailStatus`, `TemplateChannel` ánh xạ bằng `@Enumerated(EnumType.STRING)` — không dùng ordinal.
 * Cột `data` trong `Notification` được map kiểu JSONB bằng `@JdbcTypeCode(SqlTypes.JSON)` của Hibernate 6+.
-* Soft-delete trong `Notification`:
+* Lọc bản ghi hợp lệ trong `Notification`:
   ```java
   @SQLRestriction("is_deleted = false")
   public class Notification { ... }
@@ -417,6 +429,7 @@ Danh mục đầy đủ các mã lỗi (`NOTIFICATION_NOT_FOUND`, `NOTIFICATION_
 | `V1__init_schema.sql` | `CREATE TABLE` cho 4 bảng (`notifications`, `email_logs`, `notification_templates`, `consumed_events`), extension `pgcrypto` cho hàm `gen_random_uuid()` |
 | `V2__seed_templates.sql` | `INSERT` danh mục 15 templates mẫu cho in-app và email tương ứng với 15 Domain Events của hệ thống (§6.2) |
 | `V3__indexes.sql` | Tạo 7 chỉ mục tối ưu hiệu năng: composite index `idx_notifications_user_unread`, `idx_notifications_user_created`, `idx_email_logs_status_retry`, partial indexes... |
+| `V4__add_email_log_version_and_purge_indexes.sql` | Bổ sung cột `version INTEGER NOT NULL DEFAULT 0` cho `email_logs` (`@Version`) và partial index `idx_email_logs_failed_created` (`created_at` với điều kiện `WHERE status = 'FAILED'`) |
 
 Flyway chạy tự động khi service khởi động (`spring.flyway.enabled=true`); mọi thay đổi schema bắt buộc tạo migration mới `V{n+1}__*.sql`.
 
@@ -430,11 +443,13 @@ Flyway chạy tự động khi service khởi động (`spring.flyway.enabled=tr
 | **Idempotent Consumer Pattern** | `messaging/IdempotencyHandler.java` kết hợp bảng `consumed_events` | Triệt tiêu hoàn toàn nguy cơ tạo trùng thông báo hoặc gửi lặp email khi RabbitMQ giao nhận lại thông điệp (At-Least-Once Delivery) theo `ADR-001` |
 | **Event-Carried State Transfer (ECST)** | `messaging/*EventListener.java` kết hợp `EventEnvelope<T>` từ `lms-common` | Nhận trọn vẹn dữ liệu hiển thị từ payload event; loại bỏ 100% các lời gọi OpenFeign đồng bộ ngược lại các Domain Services, triệt tiêu lỗi tầng (Cascading Failures) |
 | **Asynchronous Worker with Virtual Threads** | `service/impl/EmailDispatchServiceImpl.java` kết hợp `config/AsyncMailConfig.java` (`ADR-007`) | Xử lý I/O-bound chậm của giao thức SMTP (500–3000ms) trên hàng nghìn luồng ảo siêu nhẹ mà không làm nghẽn Platform Thread Pool hay chặn luồng RabbitMQ Consumer |
+| **Optimistic Locking Pattern** | `model/entity/EmailLog.java` (`@Version`), `EmailRetryWorker` | Ngăn chặn race condition giữa nhiều instances worker khi quét batch và gửi lại email thất bại đồng thời |
+| **Infinite Scroll / Lazy Loading Pattern** | `controller/NotificationController.java`, `service/impl/NotificationServiceImpl.java` | Tối ưu trải nghiệm hộp thư in-app, trả về `PageResponse` với thuộc tính `last: true/false`, không cần tính toán trang truyền thống |
 | **Cache-Aside & Cache Invalidation Pattern** | `service/impl/NotificationServiceImpl.java` kết hợp `config/RedisConfig.java` | Giảm tải 99% lệnh `COUNT(*)` đắt đỏ vào PostgreSQL cho Badge Icon; tự động vô hiệu hóa cache (`DEL`) khi có biến động thông báo |
 | **Template Method / Strategy Pattern** | `service/impl/TemplateRenderServiceImpl.java` kết hợp `config/ThymeleafConfig.java` | Cho phép biên dịch linh hoạt giữa kênh văn bản In-app và kênh HTML Email phong phú từ cùng một nguồn ngữ cảnh sự kiện |
 | **Dead-Letter Queue (DLQ / DLX)** | `config/RabbitMQConfig.java` (`lms.events.dlx`, `lms.events.dlq`) | Cách ly thông điệp lỗi (poison messages) sau 3 lần retry có Exponential Backoff, ngăn chặn tình trạng tắc nghẽn queue chính |
 | **Fault Isolation Pattern** | Tách rời luồng ghi CSDL In-app và luồng gửi Email ngoại vi | Lỗi máy chủ SMTP ngoại vi không bao giờ làm rollback thông báo In-app trong CSDL (`BR-NOTIF-04`) |
-| **Centralized Exception Handling (`@RestControllerAdvice`)** | `controller/advice/GlobalExceptionHandler.java` | Ánh xạ chuẩn hóa toàn bộ lỗi hệ thống và lỗi nghiệp vụ sang chuẩn RFC 7807 `application/problem+json` theo `ADR-009` |
+| **Centralized Exception Handling (`@RestControllerAdvice`)** | `controller/advice/GlobalExceptionHandler.java` | Ánh xạ chuẩn hóa toàn bộ lỗi hệ thống và lỗi nghiệp vụ sang chuẩn RFC 7807 `application/problem+json` theo `ADR-009` (bao gồm xử lý HTTP 405 Method Not Allowed) |
 | **Repository Pattern & DTO Pattern** | `repository/*`, `model/dto/*`, `mapper/NotificationMapper.java` (MapStruct) | Giấu chi tiết truy vấn CSDL; không để lộ cấu trúc bảng ra API contract |
 
 ---
@@ -598,11 +613,11 @@ SPRING_THREADS_VIRTUAL_ENABLED=true
 
 * **Công cụ:** JUnit 5 + Mockito, không load Spring context (`@ExtendWith(MockitoExtension.class)`).
 * **Phạm vi:**
-  * `NotificationServiceImplTest`: mock `NotificationRepository` và `RedisTemplate` để test quyền sở hữu (`BR-NOTIF-01`), logic phân trang, logic xóa mềm (`BR-NOTIF-06`).
+  * `NotificationServiceImplTest`: mock `NotificationRepository` và `RedisTemplate` để test quyền sở hữu (`BR-NOTIF-01`), logic phân trang cuộn lười Lazy loading / Infinite scroll, chính sách lưu trữ bất biến (`BR-NOTIF-06`).
   * `TemplateRenderServiceImplTest`: kiểm tra việc nạp dữ liệu payload vào biểu thức Thymeleaf và xử lý fallback khi thiếu biến.
   * `IdempotencyHandlerTest`: kiểm tra cơ chế chặn xử lý khi `consumed_events` đã chứa `eventId` (`BR-NOTIF-02`).
   * `EmailDispatchServiceImplTest`: kiểm tra bọc tác vụ bất đồng bộ, cập nhật trạng thái `SENT` / `FAILED` và tăng `retry_count`.
-  * `NotificationControllerTest`: mock service và kiểm tra validation tham số phân trang, header danh tính `X-User-Id`.
+  * `NotificationControllerTest`: mock service và kiểm tra validation tham số phân trang, header danh tính `X-User-Id`, kiểm tra phản hồi HTTP 405 khi gọi DELETE.
 * **Coverage mục tiêu:** ≥ 80% cho `service`, 100% cho các business invariants (`BR-NOTIF-01..06`) và edge cases ở `DES-SRV-06_Notification_Service.md` §4.2.
 
 ### 8.2. Integration Test (`src/test/java/.../integration/` & `messaging/`)
@@ -622,7 +637,7 @@ SPRING_THREADS_VIRTUAL_ENABLED=true
   3. Client gọi `GET /api/v1/notifications/unread-count` → nhận `unreadCount = 1`.
   4. Client gọi `GET /api/v1/notifications` → kiểm tra nội dung tiêu đề và dữ liệu deep-link khóa học.
   5. Client gọi `PATCH /api/v1/notifications/{id}/read` → unread-count giảm về 0.
-  6. Client gọi `DELETE /api/v1/notifications/{id}` → kiểm tra bản ghi bị ẩn khỏi danh sách.
+  6. Client gọi `DELETE /api/v1/notifications/{id}` → kiểm tra hệ thống trả về HTTP 405 Method Not Allowed theo chính sách Immutable Storage.
 
 ---
 

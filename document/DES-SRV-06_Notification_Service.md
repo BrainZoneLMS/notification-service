@@ -2,9 +2,9 @@
 id: DES-SRV-06
 type: design
 title: Đặc tả Thiết kế Chi tiết Notification Service (Service Design Specification)
-status: draft
-version: 0.1
-last_updated: 2026-10-01
+status: approved
+version: 1.0
+last_updated: 2026-11-13
 relates_to: [DES-001, REQ-001, REF-003, ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-007, ADR-008, ADR-009, UC-COM-06, UC-GUEST-03, UC-GUEST-04, UC-STU-01, UC-STU-05, UC-STU-06, UC-STU-07, UC-STU-10, UC-INS-07, UC-INS-08, UC-INS-09, UC-INS-11, UC-ADM-01, UC-ADM-02, UC-ADM-03]
 ---
 
@@ -48,6 +48,7 @@ relates_to: [DES-001, REQ-001, REF-003, ADR-001, ADR-002, ADR-003, ADR-004, ADR-
   * 7.2. [Chiến lược Bộ đệm Redis cho Số lượng Thông báo Chưa đọc](#redis-caching)
   * 7.3. [Khả năng Chịu lỗi & Từ điển Mã lỗi RFC 7807 (Problem Details)](#resilience-errors)
   * 7.4. [Cấu hình Luồng Ảo Java 21 & Xử lý Tác vụ Mail Bất đồng bộ (Virtual Threads per ADR-007)](#virtual-threads-mail)
+  * 7.5. [Cấu hình Kỹ thuật Nền tảng (Platform Technical Configurations)](#platform-configs)
 
 ---
 
@@ -61,12 +62,13 @@ Bằng cách hoạt động hoàn toàn hướng sự kiện (Event-driven Archi
 ### 1.2. Ranh giới Trách nhiệm (Responsibilities & Boundary) {#overview-boundary}
 
 #### Thuộc trách nhiệm của dịch vụ (In-Scope Domain — Single Source of Truth):
-* **Trung tâm Thông báo Trong Ứng dụng (In-app Notification Center):** Lưu trữ, phân trang, lọc theo danh mục, đánh dấu đã đọc (`read`), đánh dấu đã đọc toàn bộ (`read-all`) và xóa mềm (`soft-delete`) thông báo cá nhân cho mọi đối tượng người dùng (`STUDENT`, `INSTRUCTOR`, `ADMIN`) theo Use Case [`UC-COM-06`](../../requirements/usecases/UC-COM-06.md).
+* **Trung tâm Thông báo Trong Ứng dụng (In-app Notification Center):** Lưu trữ bất biến, phân trang tải lười / cuộn vô tận (Lazy loading / Infinite scroll), lọc theo danh mục (`type`), trạng thái (`isRead`), sắp xếp an toàn theo danh sách trường cho phép (`createdAt`, `updatedAt`, `isRead`, `readAt`, `type`), đánh dấu đã đọc (`read`) và đánh dấu đã đọc toàn bộ (`read-all`) thông báo cá nhân cho mọi đối tượng người dùng (`STUDENT`, `INSTRUCTOR`, `ADMIN`) theo Use Case [`UC-COM-06`](../../requirements/usecases/UC-COM-06.md). Hệ thống áp dụng chính sách lưu trữ bất biến (Immutable Storage Policy) để bảo toàn dữ liệu kiểm toán, không cung cấp tính năng xóa cho người dùng cuối; cờ `is_deleted` được duy trì trong CSDL để tương thích ngược schema.
+* **Cung cấp API Gửi Email OTP Trực tiếp Nội bộ (Direct Internal OTP Email API):** Cung cấp endpoint REST nội bộ `POST /internal/notifications/email/otp` cho phép Auth Service hoặc các dịch vụ nội bộ yêu cầu phát tán email chứa mã OTP xác thực/đặt lại mật khẩu qua hạ tầng SMTP bất đồng bộ.
 * **Quản lý Bộ đếm Chưa đọc (Unread Count Tracker):** Tính toán và lưu bộ đệm số lượng thông báo chưa đọc phục vụ hiển thị biểu tượng chuông (Badge Notification Icon) trên Web SPA và Mobile App với độ trễ cực thấp (< 2ms qua Redis).
 * **Tiêu thụ Sự kiện Bất đồng bộ Toàn diện (Universal Domain Event Consumer):** Đăng ký hàng đợi và tiêu thụ 15 Domain Events phát sinh từ cả 5 microservices chức năng của hệ thống thông qua Topic Exchange `lms.events` theo đúng [ADR-001](../adr/ADR-001.md).
 * **Khử Trùng lặp Thông điệp (Idempotent Consumer):** Thực thi cơ chế ghi nhận và kiểm tra khóa định danh thông điệp duy nhất (`eventId`) vào bảng `consumed_events` nhằm ngăn ngừa việc tạo thông báo trùng hoặc gửi email lặp lại khi có sự cố re-delivery trên Message Broker.
 * **Biên dịch Mẫu Thông báo Động (Template Engine & Rendering):** Quản lý danh mục mẫu thông báo đa kênh (`notification_templates`), tự động nạp các tham số ngữ cảnh (Context Variables) từ payload ECST của sự kiện để dựng nội dung HTML Email (qua Thymeleaf) và văn bản thông báo In-app.
-* **Gửi Thư điện tử Giao dịch & Quản lý Nhật ký (Transactional Email Dispatcher & Audit Log):** Đóng gói và gửi email qua máy chủ SMTP (hoặc Mail Gateway ngoại vi), quản lý trạng thái phát hành (`PENDING`, `SENT`, `FAILED`), lưu vết lịch sử giao dịch (`email_logs`) và thực hiện cơ chế gửi lại (Retry Policy) khi gặp sự cố mạng tạm thời.
+* **Gửi Thư điện tử Giao dịch & Quản lý Nhật ký (Transactional Email Dispatcher & Audit Log):** Đóng gói và gửi email qua máy chủ SMTP (hoặc Mail Gateway ngoại vi), quản lý trạng thái phát hành (`PENDING`, `SENT`, `FAILED`), lưu vết lịch sử giao dịch (`email_logs`), khóa lạc quan (`version`) chống xung đột và thực hiện cơ chế gửi lại (Retry Policy) khi gặp sự cố mạng tạm thời.
 
 #### Không thuộc trách nhiệm của dịch vụ (Out-of-Scope / Hand-off):
 * **Không xác thực chữ ký JWT hay duy trì phiên đăng nhập:** Trách nhiệm thẩm định tính hợp lệ của Access Token và giải mã Claims thuộc về **API Gateway** ([ADR-005](../adr/ADR-005.md), [DES-001](../DES-001.md) §5.1). Notification Service là Resource Server nội bộ, chỉ tiếp nhận danh tính và vai trò người dùng đã được Gateway kiểm tra và chuyển tiếp qua các HTTP Headers chuẩn hóa (`X-User-Id`, `X-User-Roles`).
@@ -100,7 +102,7 @@ Theo bảng phân bổ trách nhiệm kiến trúc tại [DES-001 §8.3 (Service
 
 | Mã Use Case | Tên Use Case | Vai trò Thực hiện | Độ Phức tạp | Trọng tâm Xử lý Kỹ thuật |
 | :--- | :--- | :--- | :---: | :--- |
-| **`UC-COM-06`** | **Quản lý thông báo trong ứng dụng** | Student, Instructor, Admin | Trung bình | • Cung cấp giao diện hộp thư thông báo (In-app Notification Center) cho mọi tài khoản đã đăng nhập.<br>• Phân trang danh sách thông báo theo thứ tự mới nhất (`sort=createdAt,desc`), hỗ trợ lọc theo trạng thái đọc (`isRead`) và danh mục thông báo (`type`).<br>• Cung cấp API cập nhật trạng thái đọc tức thời cho từng thông báo (`PATCH /api/v1/notifications/{id}/read`) và toàn bộ thông báo (`PATCH /api/v1/notifications/read-all`).<br>• Thực thi xóa mềm (`soft-delete`) bảo đảm an toàn dữ liệu kiểm toán.<br>• Tự động đồng bộ và xóa cache số lượng chưa đọc (`notification:unread:{userId}`) trên Redis. |
+| **`UC-COM-06`** | **Quản lý thông báo trong ứng dụng** | Student, Instructor, Admin | Trung bình | • Cung cấp giao diện hộp thư thông báo (In-app Notification Center) cho mọi tài khoản đã đăng nhập.<br>• Phân trang danh sách thông báo theo cơ chế cuộn lười / phân trang vô tận (Lazy loading / Infinite scroll: `GET /api/v1/notifications?page={page}&size={size}`), hỗ trợ lọc theo trạng thái đọc (`isRead`) và danh mục (`type`), sắp xếp an toàn theo danh sách trường cho phép (`createdAt`, `updatedAt`, `isRead`, `readAt`, `type`).<br>• Cung cấp API cập nhật trạng thái đọc tức thời cho từng thông báo (`PATCH /api/v1/notifications/{id}/read`) và toàn bộ thông báo (`PATCH /api/v1/notifications/read-all`).<br>• Thực thi chính sách lưu trữ bất biến (Immutable storage policy), không cung cấp API xóa cho người dùng để đảm bảo toàn vẹn dữ liệu kiểm toán; yêu cầu gọi HTTP DELETE bị từ chối với HTTP 405 Method Not Allowed.<br>• Tự động đồng bộ và xóa cache số lượng chưa đọc (`notification:unread:{userId}`) trên Redis. |
 
 ### 2.2. Nhóm Kịch bản Gửi Email Tự động & Tiêu thụ Sự kiện (Collaborator / Event Consumer — 12+ UCs) {#usecases-collaborator}
 
@@ -339,10 +341,10 @@ Các bản ghi `notifications`, `email_logs` và `consumed_events` phải commit
 | API | Thứ tự xử lý | Bảng/Storage | Output |
 | :--- | :--- | :--- | :--- |
 | `GET /unread-count` | Redis `GET` → cache miss thì DB `COUNT` → Redis `SETEX` | Redis, `notifications` | `unreadCount`. |
-| `GET /notifications` | Kiểm tra `X-User-Id` → query theo `user_id` và `is_deleted=false` | `notifications` | Danh sách phân trang. |
+| `GET /notifications` | Kiểm tra `X-User-Id` → validate trường sort (allowlist) → query theo `user_id` và `is_deleted=false` | `notifications` | Danh sách phân trang Lazy Loading (`PageResponse` kèm `last: true/false`). |
 | `PATCH /{id}/read` | SELECT theo `notification_id` → kiểm tra ownership → UPDATE trạng thái → DEL cache | `notifications`, Redis | Notification đã đọc. |
 | `PATCH /read-all` | UPDATE theo `user_id` và thời điểm request → DEL/SET cache | `notifications`, Redis | `updatedCount`. |
-| `DELETE /{id}` | SELECT ownership → UPDATE soft-delete → DEL cache | `notifications`, Redis | Notification bị ẩn, không xóa vật lý. |
+| `DELETE /{id}` (Deprecated) | Loại bỏ API xóa người dùng theo chính sách Immutable Storage; trả về HTTP 405 Method Not Allowed | — | RFC 7807 Problem Details (405). |
 
 #### 2.4.5. Quy tắc liên kết dữ liệu
 
@@ -394,6 +396,7 @@ erDiagram
         text body_html "Toàn văn HTML email gửi đi"
         varchar status "PENDING, SENT, FAILED (CHECK, Indexed)"
         integer retry_count "Số lần thử lại (CHECK >= 0)"
+        integer version "Optimistic locking (@Version per Flyway V4)"
         text error_message "Chi tiết lỗi SMTP nếu thất bại"
         uuid event_id "Indexed, khóa ngoại logic tới consumed_events.consumed_event_id"
         timestamptz sent_at "Thời điểm gửi thành công"
@@ -455,6 +458,7 @@ erDiagram
 | `body_html` | `TEXT` | No | — | — | Toàn văn nội dung HTML của email gửi qua giao thức SMTP |
 | `status` | `VARCHAR(20)` | No | — | `'PENDING'` | Trạng thái phát hành: `PENDING` (Chờ gửi), `SENT` (Đã gửi), `FAILED` (Thất bại) |
 | `retry_count` | `INTEGER` | No | — | `0` | Số lần thử gửi lại khi gặp sự cố mạng (Ràng buộc `CHECK (retry_count >= 0)`) |
+| `version` | `INTEGER` | No | — | `0` | Khóa phiên bản phục vụ Optimistic Locking (`@Version` bổ sung tại Flyway V4) ngăn chặn ghi đè trạng thái retry đồng thời giữa các worker |
 | `error_message` | `TEXT` | Yes | — | `NULL` | Thông tin chi tiết thông điệp lỗi hoặc stacktrace nếu gửi thất bại |
 | `event_id` | `UUID` | Yes | — | `NULL` | Khóa định danh sự kiện Domain Event kích hoạt lượt gửi email này (Logic FK sang `consumed_events.consumed_event_id`) |
 | `sent_at` | `TIMESTAMPTZ` | Yes | — | `NULL` | Thời điểm máy chủ SMTP xác nhận gửi email thành công |
@@ -493,10 +497,12 @@ erDiagram
 
 * **Bảng `notifications`:**
   * `idx_notifications_user_unread`: Composite Index trên `(user_id, is_read)` với điều kiện lọc `WHERE is_deleted = false` $\rightarrow$ Tối ưu hóa truy vấn danh sách thông báo chưa đọc và đếm số lượng Badge Icon.
-  * `idx_notifications_user_created`: Composite Index trên `(user_id, created_at DESC)` với điều kiện `WHERE is_deleted = false` $\rightarrow$ Tối ưu hóa truy vấn phân trang danh sách thông báo chính.
-  * `idx_notifications_created_at`: B-Tree Index trên `created_at` $\rightarrow$ Phục vụ tác vụ nền định kỳ dọn dẹp hoặc lưu trữ dữ liệu cũ theo chính sách lưu trữ (Data Retention Policy).
+  * `idx_notifications_user_created`: Composite Index trên `(user_id, created_at DESC)` với điều kiện `WHERE is_deleted = false` $\rightarrow$ Tối ưu hóa truy vấn phân trang Lazy loading / Infinite scroll danh sách thông báo chính.
+  * `idx_notifications_created_at`: B-Tree Index trên `created_at` $\rightarrow$ Phục vụ kiểm toán dữ liệu và sắp xếp theo mốc thời gian.
+  * *Lưu ý về cấu trúc:* Cột `is_deleted` và `deleted_at` được bảo tồn nguyên vẹn kết hợp Hibernate `@SQLRestriction("is_deleted = false")` nhằm đảm bảo an toàn tương thích ngược schema và cách ly dữ liệu.
 * **Bảng `email_logs`:**
   * `idx_email_logs_status_retry`: Composite Index trên `(status, retry_count)` $\rightarrow$ Phục vụ tác vụ nền quét và thử gửi lại các email thất bại (`status = 'FAILED' AND retry_count < 3`).
+  * `idx_email_logs_failed_created`: Partial Index trên `created_at` với điều kiện `WHERE status = 'FAILED'` (bổ sung trong Flyway `V4__add_email_log_version_and_purge_indexes.sql`) $\rightarrow$ Tối ưu hóa việc quét batch 50 email lỗi theo thứ tự cũ nhất trước (`ORDER BY created_at ASC`) cho `EmailRetryWorker`.
   * `idx_email_logs_recipient_created`: Composite Index trên `(recipient_email, created_at DESC)` $\rightarrow$ Phục vụ tra cứu lịch sử nhận thư của học viên.
   * `idx_email_logs_event_id`: B-Tree Index trên `event_id` $\rightarrow$ Đối chiếu nhanh giữa sự kiện kích hoạt và kết quả gửi mail tương ứng.
 * **Bảng `consumed_events`:**
@@ -510,8 +516,8 @@ erDiagram
 
 * **`BR-NOTIF-01` [Tính Bất biến & Độc quyền Sở hữu Dữ liệu Thông báo]:**
   * Mỗi bản ghi thông báo thuộc quyền sở hữu duy nhất của tài khoản có `user_id` tương ứng.
-  * Người dùng chỉ được phép đọc, đánh dấu đã đọc hoặc xóa các thông báo thuộc về chính mình. Mọi hành vi truy cập thông báo của người khác thông qua sửa đổi tham số URI đều bị từ chối với mã lỗi `403 Forbidden` (`ACCESS_DENIED_NOTIFICATION`).
-  * Nội dung thông báo (`title`, `message`, `data`, `type`) là bất biến sau khi tạo lập. Chỉ có các trường trạng thái (`is_read`, `read_at`, `is_deleted`, `deleted_at`) được phép cập nhật.
+  * Người dùng chỉ được phép đọc, đánh dấu đã đọc (`read`) hoặc đánh dấu đã đọc toàn bộ (`read-all`) các thông báo thuộc về chính mình. Mọi hành vi truy cập hoặc thao tác thông báo của người khác thông qua sửa đổi tham số URI đều bị từ chối với mã lỗi `403 Forbidden` (`ACCESS_DENIED_NOTIFICATION`).
+  * Nội dung thông báo (`title`, `message`, `data`, `type`) là bất biến sau khi tạo lập. Chỉ có các trường trạng thái đọc (`is_read`, `read_at`) được phép cập nhật.
 * **`BR-NOTIF-02` [Đảm bảo Tính Idempotency Tuyệt đối của Consumer]:**
   * Consumer bắt buộc phải kiểm tra sự tồn tại của `eventId` trong bảng `consumed_events` trước khi kích hoạt bất kỳ xử lý nào.
   * Việc ghi nhận bản ghi `notifications`, bản ghi `consumed_events` và khởi tạo `email_logs` phải được thực thi trong **cùng một CSDL Transaction nguyên tử (`@Transactional`)**.
@@ -525,10 +531,12 @@ erDiagram
 * **`BR-NOTIF-05` [Chính sách Thử lại & Chuyển hướng Dead-Letter (DLQ Policy)]:**
   * Với các lỗi không thể phục hồi tại Consumer (ví dụ: Payload JSON lỗi định dạng nghiêm trọng, CSDL PostgreSQL gián đoạn), Spring RabbitMQ Listener cấu hình thử lại tối đa 3 lần với Exponential Backoff ($1\text{s} \rightarrow 2\text{s} \rightarrow 4\text{s}$).
   * Sau 3 lần thử thất bại, thông điệp được chuyển hướng sang Dead-Letter Exchange (`lms.events.dlx`) và lưu vào hàng đợi `lms.events.dlq` để phục vụ giám sát và Re-drive thủ công sau khi sửa lỗi.
-* **`BR-NOTIF-06` [Chính sách Xóa mềm & Vòng đời Dữ liệu (Retention Policy)]:**
-  * Khi người dùng thực hiện thao tác xóa thông báo, hệ thống chỉ cập nhật cờ `is_deleted = true` và `deleted_at = CURRENT_TIMESTAMP` (Soft-Delete) nhằm duy trì tính toàn vẹn kiểm toán và phân tích thống kê.
-  * Bản ghi bị xóa mềm sẽ bị loại khỏi mọi truy vấn danh sách và số lượng chưa đọc của người dùng.
-  * Hệ thống áp dụng tác vụ dọn dẹp nền định kỳ (Scheduled Purge Job) dọn sạch vật lý các bản ghi đã xóa mềm sau 90 ngày hoặc các thông báo hệ thống đã đọc quá 180 ngày.
+* **`BR-NOTIF-06` [Chính sách Lưu trữ Bất biến & Không xóa Người dùng (Immutable Storage Policy)]:**
+  * Do đặc thù thông báo trong hệ sinh thái LMS, một người dùng (Học viên/Giảng viên) chỉ tích lũy trung bình ~300 thông báo trong suốt nhiều năm học tập. Với dung lượng lưu trữ trung bình khoảng 500 bytes mỗi thông báo, tổng footprint chỉ xấp xỉ ~150 KB mỗi người dùng — hoàn toàn không gây áp lực lưu trữ lên PostgreSQL.
+  * Dịch vụ áp dụng nguyên tắc lưu trữ bất biến (Immutable Audit Trail): **loại bỏ hoàn toàn API `DELETE` cho người dùng cuối và không duy trì background worker tự động purge dữ liệu**. Toàn bộ lịch sử thông báo được lưu trữ vĩnh viễn để bảo toàn dấu vết kiểm toán học tập.
+  * Mọi yêu cầu gọi phương thức HTTP `DELETE` vào `/api/v1/notifications/{id}` đều bị từ chối với mã lỗi chuẩn `405 Method Not Allowed` (`INVALID_REQUEST`).
+  * Trải nghiệm người dùng được tối ưu hóa toàn diện bằng cơ chế phân trang tải lười / cuộn vô tận (Lazy Loading / Infinite Scroll) trên endpoint `GET /api/v1/notifications`.
+  * Cột `is_deleted` và `deleted_at` được giữ lại trong schema CSDL kết hợp Hibernate `@SQLRestriction("is_deleted = false")` để tương thích ngược với cấu trúc bảng đã sinh và phục vụ các tác vụ quản trị CSDL can thiệp thủ công (nếu phát sinh yêu cầu pháp lý đặc biệt như quyền được quên - Right to be Forgotten).
 
 ### 4.2. Xử lý Tình huống Biên (Edge Cases) {#edge-cases}
 
@@ -540,7 +548,7 @@ erDiagram
   * *Xử lý:* Lệnh SQL `UPDATE notifications SET is_read = true, read_at = CURRENT_TIMESTAMP WHERE user_id = :userId AND is_read = false AND created_at <= :requestTime` chỉ đánh dấu những thông báo sinh ra trước thời điểm người dùng bấm nút. Sau khi update, xóa cache Redis `notification:unread:{userId}` để lệnh lấy số đếm tiếp theo sẽ tính toán chính xác các thông báo mới đến.
 * **Tình huống 3: Máy chủ SMTP từ chối gửi do vượt ngưỡng giới hạn tần suất (Rate Limit / Quota Exceeded):**
   * *Hiện tượng:* Gmail / Mailgun trả về mã phản hồi `451 / 421 Too Many Connections` hoặc tạm ngưng phiên gửi.
-  * *Xử lý:* Bắt `MailSendException`, ghi nhận trạng thái bản ghi `email_logs.status = 'FAILED'`, tăng `retry_count`, lưu chi tiết lỗi vào `error_message`. Tác vụ nền Scheduled Task chạy mỗi 5 phút sẽ quét các email `FAILED` có `retry_count < 3` để phát tán lại với cơ chế Jitter ngẫu nhiên.
+  * *Xử lý:* Bắt `MailSendException`, ghi nhận trạng thái bản ghi `email_logs.status = 'FAILED'`, tăng `retry_count`, lưu chi tiết lỗi vào `error_message`. Tác vụ nền Scheduled Task `EmailRetryWorker` chạy mỗi 5 phút quét một mẻ tối đa 50 email `FAILED` có `retry_count < 3` theo thứ tự `created_at ASC` (nhờ partial index `idx_email_logs_failed_created`). Việc nhận và gửi lại được bảo vệ bởi khóa phiên bản `@Version` (Optimistic Locking) trên `EmailLog`, ngăn ngừa hoàn toàn tình trạng hai instance worker cùng retry một email song song.
 * **Tình huống 4: Template không tồn tại hoặc lỗi cú pháp biên dịch Thymeleaf:**
   * *Hiện tượng:* Publisher phát sự kiện mới nhưng template tương ứng chưa được định nghĩa trong `notification_templates`.
   * *Xử lý:* Ghi log cảnh báo mức `ERROR` có kèm `correlationId`. Sử dụng template dự phòng mặc định (`DEFAULT_FALLBACK_INAPP`) để hiển thị thông báo thô cho người dùng thay vì làm crash Consumer. Ghi nhận lỗi vào bảng kiểm toán.
@@ -555,11 +563,13 @@ Toàn bộ các endpoint công khai đều yêu cầu tiền tố `/api/v1/notif
 
 | Method | Đường dẫn URI | Phân quyền (RBAC) | Tóm tắt Chức năng Nghiệp vụ |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/notifications` | Student, Instructor, Admin | Lấy danh sách thông báo in-app cá nhân phân trang, có lọc theo `isRead`, `type`. |
+| `GET` | `/api/v1/notifications` | Student, Instructor, Admin | Lấy danh sách thông báo in-app cá nhân phân trang Lazy loading / Infinite scroll, có lọc theo `isRead`, `type`, sort allowlist. |
 | `GET` | `/api/v1/notifications/unread-count` | Student, Instructor, Admin | Lấy số lượng thông báo chưa đọc của tài khoản hiện tại (phục vụ Badge icon, có đệm Redis). |
 | `PATCH` | `/api/v1/notifications/{id}/read` | Student, Instructor, Admin | Đánh dấu một thông báo cụ thể là đã đọc (`is_read = true`). |
 | `PATCH` | `/api/v1/notifications/read-all` | Student, Instructor, Admin | Đánh dấu toàn bộ thông báo chưa đọc của tài khoản hiện tại thành đã đọc. |
-| `DELETE`| `/api/v1/notifications/{id}` | Student, Instructor, Admin | Xóa mềm một thông báo khỏi hộp thư cá nhân theo `UC-COM-06`. |
+
+> [!NOTE]
+> **Loại bỏ endpoint DELETE:** Endpoint `DELETE /api/v1/notifications/{id}` đã bị loại bỏ hoàn toàn theo chính sách lưu trữ bất biến (`BR-NOTIF-06`). Yêu cầu HTTP DELETE gửi tới URI này sẽ nhận về HTTP 405 Method Not Allowed (`INVALID_REQUEST`).
 
 ### 5.2. Danh mục Internal APIs (`/internal/**`) {#api-internal-list}
 
@@ -567,12 +577,13 @@ Các endpoint nội bộ chỉ phục vụ API Gateway và các dịch vụ nộ
 
 | Method | Đường dẫn URI | Caller Service | Mục đích Gọi | Cấu hình Fallback / Timeout |
 | :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/internal/notifications/email/otp` | Auth Service / Internal | Tiếp nhận mã OTP từ Auth Service và phát tán qua SMTP bất đồng bộ. | Timeout: 3s; Async Virtual Thread. |
 | `GET` | `/internal/notifications/metrics` | Gateway / Admin BFF | Cung cấp số liệu tổng lượng thông báo và tỷ lệ email gửi thành công cho Dashboard Admin (`UC-ADM-07`). | Timeout: 2s; Fallback: Trả về số liệu cache gần nhất. |
 
 ### 5.3. Đặc tả Chi tiết Từng Endpoint Cốt lõi {#api-endpoint-details}
 
-#### 5.3.1. `GET /api/v1/notifications` — Lấy danh sách thông báo cá nhân phân trang
-* **Mô tả:** Trả về danh sách các thông báo trong ứng dụng thuộc sở hữu của người dùng hiện tại, sắp xếp theo thời gian tạo giảm dần.
+#### 5.3.1. `GET /api/v1/notifications` — Lấy danh sách thông báo cá nhân (Lazy loading / Infinite scroll)
+* **Mô tả:** Trả về danh sách các thông báo trong ứng dụng thuộc sở hữu của người dùng hiện tại, tối ưu hóa cho cơ chế tải lười / cuộn vô tận (Lazy loading / Infinite scroll) trên Web SPA và Mobile App.
 * **Headers yêu cầu:**
   * `Authorization: Bearer <JWT_ACCESS_TOKEN>`
   * `X-User-Id: <UUID>` (do API Gateway xác thực và forward)
@@ -582,7 +593,7 @@ Các endpoint nội bộ chỉ phục vụ API Gateway và các dịch vụ nộ
   * `size`: Số bản ghi mỗi trang (mặc định: `20`, tối đa: `100`).
   * `isRead`: (Tùy chọn) Lọc theo trạng thái đọc: `true` (Đã đọc), `false` (Chưa đọc). Bỏ trống nếu muốn lấy toàn bộ.
   * `type`: (Tùy chọn) Lọc theo phân loại: `SYSTEM`, `COURSE`, `ENROLLMENT`, `ASSESSMENT`, `COMMUNITY`.
-  * `sort`: Tiêu chí sắp xếp (mặc định: `createdAt,desc`).
+  * `sort`: Tiêu chí sắp xếp. **Chỉ chấp nhận các trường trong Allowlist: `createdAt`, `updatedAt`, `isRead`, `readAt`, `type`** (mặc định: `createdAt,desc`). Trường không hợp lệ sẽ trả về lỗi `INVALID_SORT_FIELD` (HTTP 400).
 * **Ví dụ Request:**
   `GET /api/v1/notifications?page=0&size=10&isRead=false&sort=createdAt,desc`
 * **Response Thành công (HTTP 200 OK):**
@@ -695,20 +706,41 @@ Các endpoint nội bộ chỉ phục vụ API Gateway và các dịch vụ nộ
 }
 ```
 
-#### 5.3.5. `DELETE /api/v1/notifications/{id}` — Xóa mềm thông báo khỏi hộp thư
-* **Mô tả:** Xóa mềm thông báo theo kịch bản của Use Case `UC-COM-06`. Bản ghi được cập nhật `is_deleted = true`, ẩn khỏi giao diện người dùng nhưng vẫn lưu trong CSDL phục vụ kiểm toán.
-* **Path Variable:** `id` (UUID của thông báo).
+#### 5.3.5. `POST /internal/notifications/email/otp` — Gửi email OTP xác thực trực tiếp
+* **Mô tả:** Endpoint nội bộ tiếp nhận yêu cầu gửi mã OTP từ `Auth Service` hoặc các dịch vụ nội bộ (phục vụ đăng ký tài khoản mới hoặc yêu cầu đặt lại mật khẩu). Tác vụ gửi thư được bàn giao cho luồng ảo Virtual Thread (`mailTaskExecutor`) xử lý bất đồng bộ, ghi nhật ký vào `email_logs` với trạng thái ban đầu `PENDING`.
 * **Headers yêu cầu:**
-  * `X-User-Id: <UUID>`
+  * `Content-Type: application/json`
+* **Request Body (`SendOtpEmailRequest`):**
+```json
+{
+  "email": "student.hoangphi@example.com",
+  "otp": "859421",
+  "type": "REGISTRATION",
+  "expiresInMinutes": 10
+}
+```
 * **Response Thành công (HTTP 200 OK):**
 ```json
 {
   "success": true,
+  "message": "Tiếp nhận yêu cầu gửi OTP thành công",
   "data": {
-    "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
-    "isDeleted": true,
-    "deletedAt": "2026-09-16T10:25:00Z"
+    "emailLogId": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
+    "recipientEmail": "student.hoangphi@example.com",
+    "status": "PENDING",
+    "sentAt": null
   }
+}
+```
+* **Phản hồi khi gọi HTTP DELETE tới Resource Thông báo (HTTP 405 Method Not Allowed per RFC 7807):**
+  * Do endpoint `DELETE /api/v1/notifications/{id}` đã bị gỡ bỏ hoàn toàn theo chính sách lưu trữ bất biến (`BR-NOTIF-06`), `GlobalExceptionHandler` tiếp nhận `HttpRequestMethodNotSupportedException` và chuẩn hóa phản hồi:
+```json
+{
+  "type": "https://api.lms.com/errors/invalid-request",
+  "title": "Method Not Allowed",
+  "status": 405,
+  "detail": "Request method 'DELETE' is not supported. In-app notifications are stored immutably for audit trails.",
+  "instance": "/api/v1/notifications/7c9e6679-7425-40de-944b-e07fc1f90ae7"
 }
 ```
 
@@ -844,6 +876,10 @@ Tuân thủ nghiêm ngặt mô hình RabbitMQ Topology được định nghĩa t
   * Tham số nâng cao (Queue Arguments):
     * `x-dead-letter-exchange`: `lms.events.dlx` (Chuyển tiếp sang DLX khi gặp lỗi không thể xử lý)
     * `x-dead-letter-routing-key`: `lms.events.dlq` (Định tuyến vào hàng đợi chết)
+* **Chính sách Acknowledge & Retry:**
+  * `acknowledge-mode: auto`: Spring AMQP quản lý xác nhận tin nhắn tự động khi luồng consumer hoàn tất thành công.
+  * Retry Policy: Spring Retry cấu hình tối đa 3 lần thử (`max-attempts = 3`) với Exponential Backoff (`initial-interval: 1000ms`, `multiplier: 2.0`, `max-interval: 4000ms`).
+  * `default-requeue-rejected: false`: Khi vượt quá số lần retry tối đa hoặc gặp lỗi định dạng nghiêm trọng, message không bao giờ requeue lại queue chính mà được tự động đẩy sang DLX `lms.events.dlx`.
 * **Danh mục Binding Keys Gắn kết (`notification.events.queue` $\leftrightarrow$ `lms.events`):**
   * `auth.#`: Bắt toàn bộ sự kiện xác thực định danh (`auth.user.registered`, `auth.password.reset_requested`).
   * `course.moderation.#`: Bắt các sự kiện kiểm duyệt khóa học (`submitted`, `approved`, `rejected`, `suspended`).
@@ -868,15 +904,12 @@ Nhằm đáp ứng yêu cầu At-Least-Once Delivery của RabbitMQ mà không g
    ```
 3. Nếu bản ghi đã tồn tại:
    * Ghi log mức `DEBUG`: `Event {eventId} already consumed. Skipping processing.`
-   * Trả về `basicAck` ngay cho RabbitMQ để loại thông điệp khỏi queue.
+   * Bỏ qua xử lý, container tự động gửi ACK để loại thông điệp khỏi queue.
 4. Nếu bản ghi chưa tồn tại:
+   * Bản sao phòng thủ dữ liệu (Defensive Copy): Tạo `new HashMap<>(envelope.payload())` nhằm tránh rủi ro biến đổi dữ liệu song song giữa các luồng.
    * Mở `@Transactional` kết nối CSDL PostgreSQL `notification_db`.
    * Khởi tạo thông báo in-app trong `notifications` và bản ghi gửi mail trong `email_logs`.
-   * Thực hiện lệnh chèn khóa idempotency:
-     ```sql
-     INSERT INTO consumed_events (consumed_event_id, event_type, producer, correlation_id, consumed_at)
-     VALUES (:eventId, :eventType, :producer, :correlationId, CURRENT_TIMESTAMP);
-     ```
+   * Thực thể `ConsumedEvent` hiện thực interface `Persistable<UUID>` của Spring Data JPA với cờ `isNew = true` (vì ID do RabbitMQ `eventId` cung cấp trước). Nhờ đó, Hibernate gọi trực tiếp `entityManager.persist()` thay vì chạy câu lệnh `SELECT` kiểm tra dư thừa.
    * Commit transaction. Nếu gặp xung đột khóa chính (`Unique Violation Error` mã SQL `23505` do hai tiến trình cùng nhận một thông điệp song song), transaction sẽ tự động rollback và Consumer bỏ qua thông điệp an toàn.
 
 ### 6.5. Lời gọi Đồng bộ OpenFeign Ra Ngoài (Outbound REST Calls) {#openfeign-outbound}
@@ -933,7 +966,6 @@ Số lượng thông báo chưa đọc (Unread Count) là thông tin được g�
     1. Khi Consumer tạo mới một thông báo In-app $\rightarrow$ Thực hiện xóa khóa `REDIS.DEL notification:unread:{userId}`.
     2. Khi người dùng bấm đọc một thông báo (`PATCH /{id}/read`) $\rightarrow$ Xóa khóa `REDIS.DEL`.
     3. Khi người dùng bấm đọc tất cả (`PATCH /read-all`) $\rightarrow$ Đặt trực tiếp giá trị `REDIS.SET notification:unread:{userId} 0`.
-    4. Khi người dùng xóa thông báo (`DELETE /{id}`) $\rightarrow$ Xóa khóa `REDIS.DEL`.
 
 ### 7.3. Khả năng Chịu lỗi & Từ điển Mã lỗi RFC 7807 (Problem Details) {#resilience-errors}
 
@@ -943,9 +975,11 @@ Tất cả các ngoại lệ nghiệp vụ và lỗi hệ thống đều đượ
 
 | Mã Lỗi Java / Enum | HTTP Status | URI Type (`https://api.lms.com/errors/...`) | Mô tả Nguyên nhân & Ngữ cảnh Xảy ra |
 | :--- | :---: | :--- | :--- |
-| `NOTIFICATION_NOT_FOUND` | 404 | `https://api.lms.com/errors/notification-not-found` | Không tìm thấy thông báo theo ID yêu cầu hoặc bản ghi đã bị xóa mềm. |
-| `NOTIFICATION_ACCESS_DENIED` | 403 | `https://api.lms.com/errors/notification-access-denied` | Người dùng cố gắng đọc, chỉnh sửa hoặc xóa thông báo thuộc quyền sở hữu của tài khoản khác. |
+| `NOTIFICATION_NOT_FOUND` | 404 | `https://api.lms.com/errors/notification-not-found` | Không tìm thấy thông báo theo ID yêu cầu hoặc bản ghi đã bị đánh dấu ẩn. |
+| `NOTIFICATION_ACCESS_DENIED` | 403 | `https://api.lms.com/errors/notification-access-denied` | Người dùng cố gắng đọc hoặc chỉnh sửa thông báo thuộc quyền sở hữu của tài khoản khác. |
 | `INVALID_NOTIFICATION_TYPE` | 400 | `https://api.lms.com/errors/invalid-notification-type` | Tham số lọc danh mục `type` không hợp lệ (ngoài các giá trị Enums cho phép). |
+| `INVALID_SORT_FIELD` | 400 | `https://api.lms.com/errors/invalid-sort-field` | Tham số sắp xếp `sort` chứa trường nằm ngoài danh sách cho phép (Allowlist: `createdAt`, `updatedAt`, `isRead`, `readAt`, `type`). |
+| `INVALID_REQUEST` / `METHOD_NOT_ALLOWED` | 405 | `https://api.lms.com/errors/invalid-request` | Phương thức HTTP không được hỗ trợ (ví dụ: client gửi lệnh `DELETE /api/v1/notifications/{id}`). |
 | `TEMPLATE_NOT_FOUND` | 404 | `https://api.lms.com/errors/template-not-found` | Mã template cấu hình trong sự kiện không tồn tại trong bảng `notification_templates`. |
 | `TEMPLATE_RENDER_ERROR` | 500 | `https://api.lms.com/errors/template-render-error` | Lỗi cú pháp hoặc thiếu biến dữ liệu trong quá trình dựng HTML email qua Thymeleaf. |
 | `EMAIL_DISPATCH_FAILED` | 502 | `https://api.lms.com/errors/email-dispatch-failed` | Máy chủ SMTP ngoại vi từ chối kết nối hoặc gặp lỗi xác thực đường truyền. |
@@ -966,8 +1000,17 @@ Tất cả các ngoại lệ nghiệp vụ và lỗi hệ thống đều đượ
     public class AsyncMailConfig {
         @Bean(name = "mailTaskExecutor")
         public Executor mailTaskExecutor() {
-            return new VirtualThreadTaskExecutor("notif-mail-");
+            SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("notif-mail-");
+            executor.setVirtualThreads(true);
+            return executor;
         }
     }
     ```
   * Khi Consumer nhận được sự kiện gửi email, tác vụ gửi thư được đẩy vào `mailTaskExecutor`. Hàng ngàn luồng ảo có thể hoạt động đồng thời với chi phí bộ nhớ cực thấp (~ vài KB mỗi thread), triệt tiêu hoàn toàn tắc nghẽn tài nguyên và đảm bảo luồng chính xử lý In-app Notification duy trì tốc độ phản hồi tức thì.
+
+### 7.5. Cấu hình Kỹ thuật Nền tảng (Platform Technical Configurations) {#platform-configs}
+
+* **`JacksonConfig` (Tolerant Reader):** Cung cấp `ObjectMapper` tùy biến với `FAIL_ON_UNKNOWN_PROPERTIES = false`, cho phép dịch vụ tiếp nhận payload sự kiện mở rộng mà không bị lỗi tương thích ngược, đồng thời đăng ký `JavaTimeModule` để serialize thời gian chuẩn ISO-8601.
+* **`ThymeleafConfig` (Dynamic Template Engine):** Thiết lập cơ chế kép với `ClassLoaderTemplateResolver` (nạp file mẫu HTML email trong resources với bộ đệm `cache: true` ở production, `false` ở local dev) và `StringTemplateResolver` (biên dịch trực tiếp template chuỗi lưu trữ trong CSDL).
+* **`RedisConfig`:** Đăng ký `StringRedisTemplate` phục vụ bộ đếm chưa đọc dạng nguyên tử và `RedisTemplate<String, Object>` với Jackson Serializer cho các đối tượng phức tạp.
+* **`OpenApiConfig`:** Tích hợp Swagger/OpenAPI 3.0 với tài liệu hóa đầy đủ các API, thiết lập cấu hình multi-server hỗ trợ gọi trực tiếp `:8086` hoặc thông qua API Gateway `:8080/api/v1/notifications`.
