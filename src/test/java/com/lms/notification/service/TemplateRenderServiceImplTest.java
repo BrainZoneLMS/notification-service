@@ -111,6 +111,9 @@ class TemplateRenderServiceImplTest {
                 new TemplateCase("PASSWORD_RESET_EMAIL",
                         Map.of("otp", "036709", "expiresInMinutes", 5),
                         List.of("<!DOCTYPE html>", "YÊU CẦU ĐẶT LẠI MẬT KHẨU", "036709", "Người dùng", "5 phút")),
+                new TemplateCase("OTP_VERIFICATION_EMAIL",
+                        Map.of("otpCode", "433478", "otpTitle", "XÁC THỰC TÀI KHOẢN ĐĂNG KÝ", "expiresInMinutes", 15),
+                        List.of("<!DOCTYPE html>", "XÁC THỰC TÀI KHOẢN ĐĂNG KÝ", "433478", "15 phút")),
                 new TemplateCase("COURSE_APPROVED_EMAIL",
                         Map.of("instructorName", "Thầy Minh", "courseTitle", "Spring Boot Microservices"),
                         List.of("<!DOCTYPE html>", "KHÓA HỌC ĐÃ ĐƯỢC PHÊ DUYỆT!", "Thầy Minh", "Spring Boot Microservices")),
@@ -150,5 +153,18 @@ class TemplateRenderServiceImplTest {
 
         String renderedSubject = realService.renderSubject("COURSE_APPROVED_EMAIL", Map.of("courseTitle", "Microservices"));
         assertThat(renderedSubject).isEqualTo("Khóa học \"Microservices\" thông báo");
+
+        when(templateRepository.findByCodeAndIsActiveTrue("OTP_VERIFICATION_EMAIL"))
+                .thenReturn(Optional.of(NotificationTemplate.builder()
+                        .code("OTP_VERIFICATION_EMAIL")
+                        .name("OTP")
+                        .channel(NotificationChannel.EMAIL)
+                        .subjectTemplate("[(${otpSubject != null ? otpSubject : 'Mã xác thực OTP tài khoản BrainZone LMS'})]")
+                        .bodyTemplate("<p>fallback</p>")
+                        .isActive(true)
+                        .build()));
+        String otpSubject = realService.renderSubject("OTP_VERIFICATION_EMAIL",
+                Map.of("otpSubject", "Mã OTP xác thực đăng ký tài khoản BrainZone LMS"));
+        assertThat(otpSubject).isEqualTo("Mã OTP xác thực đăng ký tài khoản BrainZone LMS");
     }
 }
