@@ -12,12 +12,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 /**
  * Listener tiêu thụ các sự kiện miền từ Auth & Identity Service (auth.#).
- * Các sự kiện bao gồm: USER_REGISTERED, PASSWORD_RESET_REQUESTED.
+ * Các sự kiện bao gồm: USER_REGISTERED, PASSWORD_RESET_REQUESTED, OTP_SENT.
  */
 @Slf4j
 @Component
@@ -48,6 +49,7 @@ public class AuthEventListener {
         switch (eventType) {
             case "USER_REGISTERED" -> handleUserRegistered(envelope, payload);
             case "PASSWORD_RESET_REQUESTED" -> handlePasswordResetRequested(envelope, payload);
+            case "OTP_SENT", "AUTH_OTP_SENT", "OTP_REQUESTED", "OTP_GENERATED" -> handleOtpSent(envelope, payload);
             default -> log.warn("[AuthEventListener] Không hỗ trợ loại sự kiện: {}", eventType);
         }
 
@@ -89,30 +91,38 @@ public class AuthEventListener {
      * Kịch bản UC-GUEST-04: Gửi email hướng dẫn đặt lại mật khẩu kèm mã OTP từ auth-service.
      */
     private void handlePasswordResetRequested(DomainEventEnvelope<Map<String, Object>> envelope, Map<String, Object> payload) {
-        String templateCode = "PASSWORD_RESET_EMAIL";
+        dispatchOtpEmail(envelope, payload, "PASSWORD_RESET_EMAIL", "PASSWORD_RESET");
+    }
+
+    /**
+     * Kịch bản UC-GUEST-03 / UC-GUEST-04 / UC-COM-01 (MFA): Gửi mã OTP qua email khi auth-service phát sự kiện OTP_SENT.
+     */
+    private void handleOtpSent(DomainEventEnvelope<Map<String, Object>> envelope, Map<String, Object> payload) {
+        String otpType = EventPayloadHelper.getString(payload, "otpType").toUpperCase(Locale.ROOT);
+        String templateCode = "PASSWORD_RESET".equals(otpType) ? "PASSWORD_RESET_EMAIL" : "OTP_VERIFICATION_EMAIL";
+        dispatchOtpEmail(envelope, payload, templateCode, otpType);
+    }
+
+    private void dispatchOtpEmail(
+            DomainEventEnvelope<Map<String, Object>> envelope,
+            Map<String, Object> payload,
+            String templateCode,
+            String otpType) {
         String email = EventPayloadHelper.getString(payload, "email");
         UUID userId = EventPayloadHelper.getUuid(payload, "userId");
 
         if (email.isBlank()) {
-            log.warn("Sự kiện PASSWORD_RESET_REQUESTED thiếu thông tin email. Bỏ qua.");
+            log.warn("Sự kiện {} thiếu thông tin email. Bỏ qua.", envelope.eventType());
             return;
         }
 
-        // Trích xuất mã OTP hỗ trợ cả 3 key: "otp" (từ auth-service payload), "otpCode", "resetToken"
-        String otp = EventPayloadHelper.getString(payload, "otp");
+        String otp = extractOtpCode(payload);
         if (otp.isBlank()) {
-            otp = EventPayloadHelper.getString(payload, "otpCode");
-        }
-        if (otp.isBlank()) {
-            otp = EventPayloadHelper.getString(payload, "resetToken");
-        }
-
-        if (otp.isBlank()) {
-            log.warn("Sự kiện PASSWORD_RESET_REQUESTED không tìm thấy mã OTP trong payload (keys: otp, otpCode, resetToken). Bỏ qua gửi email.");
+            log.warn("Sự kiện {} không tìm thấy mã OTP trong payload (keys: otp, otpCode, resetToken). Bỏ qua gửi email.",
+                    envelope.eventType());
             return;
         }
 
-        // Tạo map biến an toàn truyền vào Thymeleaf Context
         Map<String, Object> templateVariables = new HashMap<>(payload);
         templateVariables.put("otp", otp);
         templateVariables.put("otpCode", otp);
@@ -122,6 +132,8 @@ public class AuthEventListener {
         if (fullName.isBlank()) {
             templateVariables.put("fullName", "Người dùng");
         }
+
+        applyOtpContextMetadata(templateVariables, otpType);
 
         String subject = templateRenderService.renderSubject(templateCode, templateVariables);
         String bodyHtml = templateRenderService.renderBody(templateCode, templateVariables);
@@ -137,7 +149,42 @@ public class AuthEventListener {
                 .build();
         emailLog = emailLogRepository.save(emailLog);
 
-        log.info("[AuthEventListener] Đã tạo EmailLog [{}] cho yêu cầu đặt lại mật khẩu tới email [{}]", emailLog.getEmailLogId(), email);
+        log.info("[AuthEventListener] Đã tạo EmailLog [{}] cho sự kiện [{}] (type={}) tới email [{}]",
+                emailLog.getEmailLogId(), envelope.eventType(), otpType, email);
         emailDispatchService.dispatchAfterCommit(emailLog.getEmailLogId(), email, subject, bodyHtml);
+    }
+
+    private String extractOtpCode(Map<String, Object> payload) {
+        String otp = EventPayloadHelper.getString(payload, "otp");
+        if (otp.isBlank()) {
+            otp = EventPayloadHelper.getString(payload, "otpCode");
+        }
+        if (otp.isBlank()) {
+            otp = EventPayloadHelper.getString(payload, "resetToken");
+        }
+        return otp;
+    }
+
+    private void applyOtpContextMetadata(Map<String, Object> templateVariables, String otpType) {
+        switch (otpType) {
+            case "REGISTER" -> {
+                templateVariables.putIfAbsent("otpSubject", "Mã OTP xác thực đăng ký tài khoản BrainZone LMS");
+                templateVariables.putIfAbsent("otpTitle", "XÁC THỰC TÀI KHOẢN ĐĂNG KÝ");
+                templateVariables.putIfAbsent("otpDescription",
+                        "Cảm ơn bạn đã đăng ký tài khoản tại BrainZone LMS. Vui lòng nhập mã OTP bên dưới để kích hoạt tài khoản.");
+            }
+            case "LOGIN_MFA" -> {
+                templateVariables.putIfAbsent("otpSubject", "Mã OTP xác thực đăng nhập BrainZone LMS");
+                templateVariables.putIfAbsent("otpTitle", "XÁC THỰC ĐĂNG NHẬP HAI LỚP");
+                templateVariables.putIfAbsent("otpDescription",
+                        "Hệ thống ghi nhận yêu cầu đăng nhập vào tài khoản của bạn. Vui lòng nhập mã OTP bên dưới để tiếp tục.");
+            }
+            default -> {
+                templateVariables.putIfAbsent("otpSubject", "Mã xác thực OTP tài khoản BrainZone LMS");
+                templateVariables.putIfAbsent("otpTitle", "MÃ XÁC THỰC OTP");
+                templateVariables.putIfAbsent("otpDescription",
+                        "Vui lòng sử dụng mã OTP bên dưới để hoàn tất xác thực yêu cầu của bạn.");
+            }
+        }
     }
 }

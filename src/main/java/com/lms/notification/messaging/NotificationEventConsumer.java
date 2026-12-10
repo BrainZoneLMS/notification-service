@@ -76,7 +76,11 @@ public class NotificationEventConsumer {
     private boolean isAuthEvent(String routingKey, String eventType) {
         return (routingKey != null && routingKey.startsWith("auth.")) ||
                 "USER_REGISTERED".equals(eventType) ||
-                "PASSWORD_RESET_REQUESTED".equals(eventType);
+                "PASSWORD_RESET_REQUESTED".equals(eventType) ||
+                "OTP_SENT".equals(eventType) ||
+                "AUTH_OTP_SENT".equals(eventType) ||
+                "OTP_REQUESTED".equals(eventType) ||
+                "OTP_GENERATED".equals(eventType);
     }
 
     private boolean isCourseEvent(String routingKey, String eventType) {
