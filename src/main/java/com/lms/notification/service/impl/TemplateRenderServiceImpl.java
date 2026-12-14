@@ -25,6 +25,7 @@ public class TemplateRenderServiceImpl implements TemplateRenderService {
     private static final Map<String, String> EMAIL_HTML_TEMPLATES = Map.of(
             "USER_REGISTERED_EMAIL", "user-registered",
             "PASSWORD_RESET_EMAIL", "password-reset",
+            "OTP_VERIFICATION_EMAIL", "otp-verification",
             "COURSE_APPROVED_EMAIL", "course-approved",
             "COURSE_REJECTED_EMAIL", "course-rejected",
             "COURSE_SUSPENDED_EMAIL", "course-suspended",

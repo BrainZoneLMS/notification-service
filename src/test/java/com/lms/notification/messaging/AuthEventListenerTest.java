@@ -126,4 +126,112 @@ class AuthEventListenerTest {
         verify(emailDispatchService).dispatchAfterCommit(eq(savedLog.getEmailLogId()), eq(testEmail), anyString(), anyString());
         verify(idempotencyHandler).markAsConsumed(eq(eventId), eq("PASSWORD_RESET_REQUESTED"), eq("auth-service"), eq("corr-123"));
     }
+
+    @Test
+    @DisplayName("Xử lý thành công sự kiện OTP_SENT cho REGISTER và gửi email qua OTP_VERIFICATION_EMAIL")
+    void handleOtpSent_RegisterOtp() {
+        String testOtp = "433478";
+        String testEmail = "student@brainzone.vn";
+
+        Map<String, Object> payload = Map.of(
+                "email", testEmail,
+                "otp", testOtp,
+                "otpType", "REGISTER",
+                "expiresInMinutes", 15
+        );
+
+        DomainEventEnvelope<Map<String, Object>> envelope = new DomainEventEnvelope<>(
+                eventId,
+                "OTP_SENT",
+                Instant.now(),
+                "auth-service",
+                "1.0",
+                "corr-otp-register",
+                userId.toString(),
+                payload
+        );
+
+        when(idempotencyHandler.isAlreadyConsumed(eventId)).thenReturn(false);
+        when(templateRenderService.renderSubject(eq("OTP_VERIFICATION_EMAIL"), anyMap()))
+                .thenReturn("Mã OTP xác thực đăng ký tài khoản BrainZone LMS");
+        when(templateRenderService.renderBody(eq("OTP_VERIFICATION_EMAIL"), anyMap()))
+                .thenReturn("<p>OTP: " + testOtp + "</p>");
+
+        EmailLog savedLog = EmailLog.builder()
+                .emailLogId(UUID.randomUUID())
+                .recipientEmail(testEmail)
+                .build();
+        when(emailLogRepository.save(any(EmailLog.class))).thenReturn(savedLog);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthEventListener.class);
+        ListAppender<ILoggingEvent> listAppender = new ListAppender<>();
+        listAppender.start();
+        logger.addAppender(listAppender);
+
+        try {
+            authEventListener.process(envelope);
+        } finally {
+            logger.detachAppender(listAppender);
+            listAppender.stop();
+        }
+
+        assertThat(listAppender.list)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .noneMatch(msg -> msg.contains(testOtp));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> varCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(templateRenderService).renderBody(eq("OTP_VERIFICATION_EMAIL"), varCaptor.capture());
+
+        Map<String, Object> capturedVars = varCaptor.getValue();
+        assertThat(capturedVars.get("otp")).isEqualTo(testOtp);
+        assertThat(capturedVars.get("otpCode")).isEqualTo(testOtp);
+        assertThat(capturedVars.get("otpTitle")).isEqualTo("XÁC THỰC TÀI KHOẢN ĐĂNG KÝ");
+        assertThat(capturedVars.get("expiresInMinutes")).isEqualTo(15);
+
+        verify(emailLogRepository).save(any(EmailLog.class));
+        verify(emailDispatchService).dispatchAfterCommit(eq(savedLog.getEmailLogId()), eq(testEmail), anyString(), anyString());
+        verify(idempotencyHandler).markAsConsumed(eq(eventId), eq("OTP_SENT"), eq("auth-service"), eq("corr-otp-register"));
+    }
+
+    @Test
+    @DisplayName("Sự kiện OTP_SENT với otpType=PASSWORD_RESET ánh xạ về template PASSWORD_RESET_EMAIL")
+    void handleOtpSent_PasswordResetRoutesToPasswordResetTemplate() {
+        String testOtp = "991122";
+        String testEmail = "reset@brainzone.vn";
+
+        Map<String, Object> payload = Map.of(
+                "email", testEmail,
+                "otp", testOtp,
+                "otpType", "PASSWORD_RESET",
+                "expiresInMinutes", 15
+        );
+
+        DomainEventEnvelope<Map<String, Object>> envelope = new DomainEventEnvelope<>(
+                eventId,
+                "OTP_SENT",
+                Instant.now(),
+                "auth-service",
+                "1.0",
+                "corr-otp-reset",
+                userId.toString(),
+                payload
+        );
+
+        when(idempotencyHandler.isAlreadyConsumed(eventId)).thenReturn(false);
+        when(templateRenderService.renderSubject(eq("PASSWORD_RESET_EMAIL"), anyMap()))
+                .thenReturn("Mã OTP / Yêu cầu đặt lại mật khẩu tài khoản LMS");
+        when(templateRenderService.renderBody(eq("PASSWORD_RESET_EMAIL"), anyMap()))
+                .thenReturn("<p>Reset OTP</p>");
+        when(emailLogRepository.save(any(EmailLog.class))).thenReturn(EmailLog.builder()
+                .emailLogId(UUID.randomUUID())
+                .recipientEmail(testEmail)
+                .build());
+
+        authEventListener.process(envelope);
+
+        verify(templateRenderService).renderBody(eq("PASSWORD_RESET_EMAIL"), anyMap());
+        verify(emailDispatchService).dispatchAfterCommit(any(), eq(testEmail), anyString(), anyString());
+        verify(idempotencyHandler).markAsConsumed(eq(eventId), eq("OTP_SENT"), eq("auth-service"), eq("corr-otp-reset"));
+    }
 }
