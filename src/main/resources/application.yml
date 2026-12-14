@@ -79,7 +79,7 @@ spring:
   # JavaMailSender (SMTP TLS/SSL)
   # ----------------------------------------------------------------------------
   mail:
-    host: ${MAIL_HOST:localhost}
+    host: ${MAIL_HOST:127.0.0.1}
     port: ${MAIL_PORT:1025}
     username: ${MAIL_USERNAME:}
     password: ${MAIL_PASSWORD:}
@@ -87,6 +87,7 @@ spring:
       mail:
         smtp:
           auth: ${MAIL_SMTP_AUTH:false}
+          localhost: ${MAIL_SMTP_LOCALHOST:localhost}
           starttls:
             enable: ${MAIL_SMTP_STARTTLS:false}
             required: ${MAIL_SMTP_STARTTLS_REQUIRED:false}
